@@ -21,14 +21,14 @@ Use AVC instead of printing plain text when you need human approval for:
 Construct a JSON object following the schema below, then pipe it to `avc`:
 
 ```bash
-echo '{"view":"plan","title":"Your Plan Title","editable":true,"data":{"steps":[{"id":1,"label":"Step description","status":"pending"}]}}' | avc
+echo '{"view":"plan","title":"Your Plan Title","editable":true,"data":{"steps":[{"id":1,"label":"Step description","status":"pending"}]}}' | avc --no-threshold
 ```
 
 ### Important Behavior
 
-1. The `avc` command **blocks** until the human clicks Confirm or Cancel
+1. The `avc --no-threshold` command **blocks** until the human clicks Confirm or Cancel
 2. **stdout** contains the modified JSON (human may have reordered, edited, or removed steps)
-3. Exit code `0` = confirmed, exit code `130` = cancelled
+3. With `--no-threshold`, exit code `0` = confirmed, exit code `130` = cancelled
 4. Parse the returned JSON to get the human-approved plan
 5. **Token threshold**: If the input token count ≤ 3000 (default), AVC will **pass-through** — it outputs the original JSON to stdout and exits with code `0` without opening a window. This avoids interrupting the human for short content.
 
@@ -38,7 +38,7 @@ AVC has a built-in token threshold (default: 3000 tokens). When the content is s
 
 **How it works:**
 - If the JSON contains a `token_count` field, AVC uses that value
-- Otherwise, AVC estimates tokens from the JSON byte length (`bytes / 3`)
+- A missing or zero count uses separate estimates for ASCII and multibyte text
 - If the token count ≤ threshold, AVC passes through without opening a window
 
 **To always show the WebView** (bypass threshold), use `--no-threshold`:
@@ -104,7 +104,7 @@ RESULT=$(echo '{"view":"plan","title":"Refactor Plan","token_count":5000,"editab
   {"id":1,"label":"Extract auth middleware","status":"pending"},
   {"id":2,"label":"Create JWT service","status":"pending"},
   {"id":3,"label":"Update routes","status":"pending"}
-]}}' | avc)
+]}}' | avc --no-threshold)
 
 if [ $? -eq 0 ]; then
   echo "Human approved plan: $RESULT"

@@ -20,7 +20,8 @@ RED='\033[0;31m'
 NC='\033[0m'
 
 REQUIRED_GO_MAJOR=1
-REQUIRED_GO_MINOR=24
+REQUIRED_GO_MINOR=25
+REQUIRED_GO_PATCH=6
 
 echo ""
 echo -e "${BLUE}👁️  AVC — Agent View Controller Installer${NC}"
@@ -30,17 +31,19 @@ echo ""
 # ─── Prerequisites Check ───
 if ! command -v go &>/dev/null; then
   echo -e "${RED}✗ Go is required but not installed.${NC}"
-  echo "  Install Go ${REQUIRED_GO_MAJOR}.${REQUIRED_GO_MINOR}+: https://go.dev/dl/"
+  echo "  Install Go ${REQUIRED_GO_MAJOR}.${REQUIRED_GO_MINOR}.${REQUIRED_GO_PATCH}+: https://go.dev/dl/"
   exit 1
 fi
 
-# Parse go version output: "go version go1.25.6 darwin/arm64" → "1.25"
+# Parse go version output: "go version go1.25.6 darwin/arm64" → "1.25.6"
 GO_VERSION=$(go version | awk '{print $3}' | sed 's/go//')
 GO_MAJOR=$(echo "$GO_VERSION" | cut -d. -f1)
 GO_MINOR=$(echo "$GO_VERSION" | cut -d. -f2)
+GO_PATCH=$(echo "$GO_VERSION" | cut -d. -f3 | sed 's/[^0-9].*//')
 if [ "$GO_MAJOR" -lt "$REQUIRED_GO_MAJOR" ] || \
-   { [ "$GO_MAJOR" -eq "$REQUIRED_GO_MAJOR" ] && [ "$GO_MINOR" -lt "$REQUIRED_GO_MINOR" ]; }; then
-  echo -e "${YELLOW}⚠ Go ${GO_VERSION} detected. AVC needs Go ${REQUIRED_GO_MAJOR}.${REQUIRED_GO_MINOR}+. Attempting build anyway...${NC}"
+   { [ "$GO_MAJOR" -eq "$REQUIRED_GO_MAJOR" ] && [ "$GO_MINOR" -lt "$REQUIRED_GO_MINOR" ]; } || \
+   { [ "$GO_MAJOR" -eq "$REQUIRED_GO_MAJOR" ] && [ "$GO_MINOR" -eq "$REQUIRED_GO_MINOR" ] && [ "${GO_PATCH:-0}" -lt "$REQUIRED_GO_PATCH" ]; }; then
+  echo -e "${YELLOW}⚠ Go ${GO_VERSION} detected. AVC needs Go ${REQUIRED_GO_MAJOR}.${REQUIRED_GO_MINOR}.${REQUIRED_GO_PATCH}+. Attempting build anyway...${NC}"
 fi
 
 # ─── Pick an install dir (prefer no-sudo) ───

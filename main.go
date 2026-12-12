@@ -111,19 +111,14 @@ func estimateTokens(b []byte) int {
 	return asciiTokens + cjkTokens
 }
 
-// dispatchSubcommand inspects the argv slice (sans program name) and, if it
-// matches a known subcommand, returns handled=true plus the exit code the
-// process should use. Pure for easy testing — does no I/O of its own; the
-// actual subcommand handlers (install-skill, etc.) live in helpers that this
-// function calls.
-//
-// Today the only subcommand is "install-skill". Everything else (or empty
-// args) falls through so main() can run flag.Parse() and the stdin pipeline.
+// dispatchSubcommand invokes a matching handler before stdin processing.
 func dispatchSubcommand(args []string) (handled bool, exitCode int) {
 	if len(args) == 0 {
 		return false, 0
 	}
 	switch args[0] {
+	case "demo":
+		return true, runDemo(args[1:], os.Stdout, os.Stderr, runWebView)
 	case "install-skill":
 		return true, runInstallSkill(args[1:])
 	default:
@@ -144,14 +139,20 @@ func main() {
 		fmt.Fprintln(os.Stderr, "Pipe JSON to avc to open an interactive WebView for human review.")
 		fmt.Fprintln(os.Stderr, "")
 		fmt.Fprintln(os.Stderr, "Usage:  echo '<json>' | avc [flags]")
+		fmt.Fprintln(os.Stderr, "        avc demo [--print] [plan|graph]  # try a built-in example")
 		fmt.Fprintln(os.Stderr, "        avc install-skill [agent...]   # install SKILL.md for one or more agents")
 		fmt.Fprintln(os.Stderr, "")
 		fmt.Fprintln(os.Stderr, "Flags:")
 		flag.PrintDefaults()
 		fmt.Fprintln(os.Stderr, "")
+		fmt.Fprintln(os.Stderr, "Use --no-threshold when every plan needs human confirmation.")
 		fmt.Fprintln(os.Stderr, "Exit codes:  0 = confirmed / pass-through, 130 = cancelled, 1 = invalid input")
 	}
 	flag.Parse()
+	if flag.NArg() > 0 {
+		fmt.Fprintf(os.Stderr, "avc: unexpected argument %q. Try avc demo or avc --help.\n", flag.Arg(0))
+		os.Exit(2)
+	}
 
 	if *showVersion {
 		fmt.Println(version)

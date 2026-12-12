@@ -40,6 +40,11 @@ jobs:
           CGO_ENABLED=1 go build -ldflags "-X main.version=${VERSION}" -o avc .
           ./avc --version
 
+      - name: Verify built-in demo input without a display
+        run: |
+          ./avc demo --print | cmp - examples/first-review.json
+          ./avc demo --print graph | cmp - examples/graph-microservices.json
+
       - name: Smoke test — pass-through
         run: |
           # Pass-through prints inputBytes verbatim (no JSON re-marshal), so
@@ -62,8 +67,7 @@ jobs:
 
       - name: Smoke test — every examples/*.json
         run: |
-          # Every example ships with token_count > 3000, which would normally
-          # pop the WebView. CI has no display, so we force the pass-through
+          # CI has no display, so we force the pass-through
           # path with --threshold=99999 (any value above the largest example).
           # For each example we assert: exit 0, valid JSON, and the `view`
           # field round-trips unchanged.

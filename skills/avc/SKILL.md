@@ -55,16 +55,16 @@ Build a JSON object with `view` type and structured data:
 ### Step 2: Pipe to AVC
 
 ```bash
-echo '<json>' | avc
+echo '<json>' | avc --no-threshold
 ```
 
 ### Step 3: Read the Result
 
-- Exit code `0` = human confirmed → stdout contains modified JSON
+- With `--no-threshold`, exit code `0` = human confirmed → stdout contains modified JSON
 - Exit code `130` = human cancelled
 
 ```bash
-RESULT=$(echo '{"view":"plan","title":"My Plan","token_count":5000,"data":{"steps":[{"id":1,"label":"Step 1","status":"pending"}]}}' | avc)
+RESULT=$(echo '{"view":"plan","title":"My Plan","token_count":5000,"data":{"steps":[{"id":1,"label":"Step 1","status":"pending"}]}}' | avc --no-threshold)
 
 if [ $? -eq 0 ]; then
   # Parse $RESULT — human may have reordered, edited, or removed steps
@@ -76,7 +76,7 @@ fi
 
 ## Important Behavior
 
-1. `avc` **blocks** until the human clicks Confirm or Cancel
+1. `avc --no-threshold` **blocks** until the human clicks Confirm or Cancel
 2. **stdout** contains the human-modified JSON (may have reordered/edited/removed steps)
 3. If `token_count` ≤ 3000 (default threshold), AVC **passes through** without opening a window
 4. Use `--no-threshold` to always show the WebView window
@@ -87,7 +87,7 @@ fi
 AVC has a smart filter: short content passes through directly.
 
 - If JSON contains `token_count` field → uses that value
-- Otherwise → estimates from byte length (`bytes / 3`)
+- A missing or zero count uses separate estimates for ASCII and multibyte text
 - If ≤ threshold → pass-through (no window, exit `0`, original JSON on stdout)
 
 **Include `token_count` in your JSON for accurate control.**
@@ -129,7 +129,7 @@ PLAN='{"view":"plan","title":"Refactor Auth","token_count":5000,"editable":true,
 ]}}'
 
 # 2. Pipe to AVC for human review
-APPROVED=$(echo "$PLAN" | avc)
+APPROVED=$(echo "$PLAN" | avc --no-threshold)
 
 # 3. If confirmed, execute only approved steps
 if [ $? -eq 0 ]; then

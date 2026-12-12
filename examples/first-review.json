@@ -1,0 +1,12 @@
+{
+  "view": "plan",
+  "title": "Review a documentation change",
+  "editable": true,
+  "data": {
+    "steps": [
+      {"id": 1, "label": "Check the install command", "status": "pending"},
+      {"id": 2, "label": "Proofread the example", "status": "pending"},
+      {"id": 3, "label": "Add a screenshot", "status": "pending"}
+    ]
+  }
+}

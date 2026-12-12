@@ -5,8 +5,8 @@
 <p align="center">
   <h1 align="center">👁️ AVC — Agent View Controller</h1>
   <p align="center">
-    <strong>The Visual Dimension Elevator in Unix Pipes</strong><br/>
-    <em>Agent outputs JSON in → Human's visual decision JSON out</em>
+    <strong>Review an agent’s plan before it runs</strong><br/>
+    <em>JSON in · interactive review · edited JSON out</em>
   </p>
   <p align="center">
     <strong>🇬🇧 English</strong> · <a href="./README_CN.md">🇨🇳 中文</a>
@@ -18,94 +18,42 @@
 
 ---
 
-## The Problem
-
-AI Agents (Codex CLI, Claude Code, Cursor, Gemini CLI...) are **blazing fast** in the terminal. They read code, generate plans, and execute commands at machine speed.
-
-But when they need **human approval** — a refactoring plan, an architecture change, a multi-step deployment — they dump walls of text into the terminal. Humans are forced to read 50+ lines of monospace text, mentally parse the structure, and type "yes" or "no."
-
-**This is insane.** Humans are visual creatures. Our brains process images 60,000× faster than text.
-
-## The Solution
-
-AVC is a **3MB single binary** that does one thing perfectly:
-
-```bash
-echo '{"view":"plan","data":{...}}' | avc
-```
-
-1. Reads JSON from `stdin`
-2. Pops up a native WebView window with a beautiful interactive UI
-3. Human drags, edits, reorders — making decisions visually
-4. Outputs modified JSON to `stdout`
-5. Window closes. Agent continues.
-
-**Like `fzf` gave CLI users interactive selection, AVC gives all CLI agents visual interaction.**
-
-```
-Traditional pipe:   agent | grep | jq | awk       (text processing)
-AVC pipe:           agent | avc                    (visual processing)
-```
-
-> ### What's new in v0.3.0
-> - **🌍 7-language UI** — `en`, `zh`, `ja`, `ko`, `es`, `fr`, `de` via the `lang` JSON field
-> - **🍺 Homebrew tap** — `brew install study8677/tap/avc`
-> - **📚 6 new example scenarios** — refactoring, CI/CD, incident response, K8s, data migration, code review
-> - **🧪 Test suite + macOS CI** — 14 cases, runs headless
-> - **🐛 Critical `.gitignore` fix** — `install.sh` now actually works on fresh clones
->
-> See the [full release notes](https://github.com/study8677/Agent_View_Controller-AVC/releases/tag/v0.3.0) or the [CHANGELOG](CHANGELOG.md).
-
 ## Quick Start
 
-### Install
+Review a plan or dependency graph from the terminal. Reorder steps, edit a label or skip an item in the window. Confirm to send the revised JSON to stdout. AVC never executes the steps.
 
-**🍺 Homebrew (macOS / Linuxbrew, recommended)**
+### Try a review on macOS
+
+The [Homebrew formula](https://github.com/study8677/homebrew-tap/blob/main/Formula/avc.rb) installs the [v0.4.0 macOS binaries](https://github.com/study8677/Agent_View_Controller-AVC/releases/tag/v0.4.0) for Apple silicon or Intel. Run this from any directory, without cloning the repository.
 
 ```bash
 brew install study8677/tap/avc
+avc --version
+printf '%s\n' '{"view":"plan","title":"Review docs","editable":true,"data":{"steps":[{"id":1,"label":"Check the install command","status":"pending"},{"id":2,"label":"Add a screenshot","status":"pending"}]}}' | avc --no-threshold
 ```
 
-After install, `brew info avc` prints one-line copy commands to wire the skill into Claude Code / Codex / Gemini.
+Click **Skip** on the second step, then **Confirm**. Look for `"skipped":true` on that step in the returned JSON. Cancel or close the window to exit with code `130` and no output.
 
-**🚀 One-line installer** (builds from source + auto-installs skills for every detected agent)
+**Keep `--no-threshold` when you need human confirmation.** By default, input at or below 3,000 tokens passes through unchanged with exit code `0`. A successful default invocation alone cannot establish that anyone reviewed the plan.
 
-```bash
-curl -sSL https://raw.githubusercontent.com/study8677/Agent_View_Controller-AVC/main/install.sh | bash
-```
+<p align="center">
+  <img src="docs/plan-view-demo-en.png" width="600" alt="An editable list of steps in AVC" />
+</p>
 
-Installs to `~/.local/bin` (no sudo) when it's on your `PATH`, otherwise falls back to `/usr/local/bin`. Requires Go ≥ 1.24.
+### Try the built-in demos from source
 
-<details>
-<summary>Manual install</summary>
+The `demo` command is on main and has not shipped in v0.4.0. On macOS, use Go 1.25.6 or newer and the Xcode Command Line Tools.
 
 ```bash
 git clone https://github.com/study8677/Agent_View_Controller-AVC.git
 cd Agent_View_Controller-AVC
-go build -o avc .
-install -m 755 avc ~/.local/bin/   # or sudo cp avc /usr/local/bin/
-
-# Install skill for your agent
-mkdir -p ~/.codex/skills/avc  && cp skills/avc/SKILL.md ~/.codex/skills/avc/   # Codex CLI
-mkdir -p ~/.claude/skills/avc && cp skills/avc/SKILL.md ~/.claude/skills/avc/  # Claude Code
-mkdir -p ~/.gemini/skills/avc && cp skills/avc/SKILL.md ~/.gemini/skills/avc/  # Gemini CLI
+CGO_ENABLED=1 go build -o avc .
+./avc demo            # Open a plan without stdin
+./avc demo graph      # Open a dependency graph
+./avc demo --print    # Print sample input without opening a window
 ```
 
-</details>
-
-### Try It
-
-```bash
-cat examples/execution-plan.json | ./avc
-```
-
-A native window pops up:
-
-<p align="center">
-  <img src="docs/plan-view-demo-en.png" width="600" alt="AVC Plan View Demo" />
-</p>
-
-Drag steps to reorder, edit text, skip steps, add new ones, then click **✅ Confirm** — the modified JSON appears in your terminal.
+Run `AVC_BIN=./avc ./examples/review-plan.sh` to try the [script that preserves cancellation](examples/review-plan.sh). The alternative [source installer](install.sh) also installs agent skills and may overwrite existing AVC skill files.
 
 ## Usage Examples
 
@@ -127,7 +75,7 @@ echo '{
       {"id": 7, "label": "Remove maintenance page", "status": "pending"}
     ]
   }
-}' | ./avc
+}' | avc --no-threshold
 ```
 
 > 💡 Human can reorder steps (e.g., move smoke tests before DNS switch), skip backup if already done, or add a "Notify team on Slack" step.
@@ -151,35 +99,30 @@ echo '{
       {"id": 8, "label": "Deprecate REST endpoints", "status": "pending"}
     ]
   }
-}' | ./avc
+}' | avc --no-threshold
 ```
 
 ### Example 3: Capture and Use the Result
 
 ```bash
-# Agent captures the human-approved plan
-RESULT=$(cat examples/execution-plan.json | ./avc)
-
-if [ $? -eq 0 ]; then
+# From the cloned repository, with avc and jq on PATH
+if RESULT=$(avc --no-threshold < examples/execution-plan.json); then
   echo "✅ Human approved:"
-  echo "$RESULT" | jq '.data.steps[] | select(.skipped != true) | .label'
+  printf '%s\n' "$RESULT" | jq '.data.steps[] | select(.skipped != true) | .label'
   # Agent proceeds to execute only the approved, non-skipped steps
 else
-  echo "❌ Human cancelled the plan"
+  printf 'Review stopped (exit %s)\n' "$?" >&2
 fi
 ```
 
 ### More examples
 
-The [`examples/`](./examples/) folder ships **7 ready-to-pipe scenarios** covering refactoring, CI/CD, incident response, Kubernetes deploys, data migration, and code review — across 4 UI languages (en/zh/ja/fr). Each has a realistic `token_count` so the popup fires without `--no-threshold`:
+The [example index](examples/README.md) lists nine JSON inputs across the plan and graph views. Run these from the repository root.
 
 ```bash
-cat examples/incident-response.json | avc   # zh — production DB outage runbook
-cat examples/kubernetes-deploy.json | avc   # ja — stateless service rollout
-cat examples/data-migration.json   | avc   # fr — PostgreSQL → MongoDB
+avc --no-threshold < examples/incident-response.json
+avc --no-threshold < examples/graph-microservices.json
 ```
-
-See [`examples/README.md`](./examples/README.md) for the full index.
 
 ## Supported Views
 
@@ -264,7 +207,7 @@ stdin JSON ──→ AVC reads ──→ Check token count
 ```
 
 - If the JSON contains a `token_count` field → use that value
-- Otherwise → estimate from byte length (`bytes / 3`)
+- For a missing or zero count, estimate ASCII and multibyte text separately
 - If token count ≤ threshold → pass-through (exit code `0`, original JSON on stdout)
 
 ### CLI Options
@@ -322,7 +265,7 @@ When you generate a complex execution plan (>3 steps), architecture change,
 or multi-file refactoring plan, output it as AVC-compatible JSON and pipe
 it through `avc` for human visual review:
 
-    echo '{"view":"plan","title":"...","data":{"steps":[...]}}' | avc
+    echo '{"view":"plan","title":"...","data":{"steps":[...]}}' | avc --no-threshold
 
 The command blocks until the human confirms. Capture stdout to get the
 human-modified plan, then execute accordingly.
@@ -337,7 +280,7 @@ echo '{"view":"plan","title":"Refactor Auth Module","data":{"steps":[
   {"id":2,"label":"Create JWT service","status":"pending"},
   {"id":3,"label":"Update route handlers","status":"pending"},
   {"id":4,"label":"Add integration tests","status":"pending"}
-]}}' | avc
+]}}' | avc --no-threshold
 ```
 
 ### With Claude Code
@@ -351,7 +294,7 @@ For complex execution plans, use the `avc` visual tool instead of
 printing plain text. Construct a JSON object with view type and data,
 then pipe it through `avc`:
 
-    echo '<json>' | avc
+    echo '<json>' | avc --no-threshold
 
 This opens a visual UI for the human to review and modify the plan.
 The modified JSON is returned via stdout. Wait for it before proceeding.
@@ -366,7 +309,7 @@ In Cursor's terminal, AVC works as a standard Unix pipe tool. Configure via `.cu
 
 When generating multi-step plans, use `avc` for visual human review:
 1. Construct plan as JSON with view:"plan" schema
-2. Run: echo '<json>' | avc
+2. Run: echo '<json>' | avc --no-threshold
 3. Read stdout for the human-approved plan
 4. Execute the approved steps
 ```

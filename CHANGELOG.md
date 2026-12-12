@@ -5,6 +5,12 @@ All notable changes to AVC (Agent View Controller) are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## Unreleased
+
+- Run `avc demo` or `avc demo graph` for an interactive example from any directory. Add `--print` before the view name to inspect the input without a window.
+- Isolate installer tests in a temporary home so they cannot replace personal agent skills.
+- Make review examples always open a window, including short plans.
+
 ## [0.4.0] - 2026-05-19
 
 ### Added

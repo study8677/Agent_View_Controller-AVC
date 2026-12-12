@@ -5,8 +5,8 @@
 <p align="center">
   <h1 align="center">👁️ AVC — Agent View Controller</h1>
   <p align="center">
-    <strong>Unix 管道中的「视觉升维器」</strong><br/>
-    <em>Agent 输出 JSON 进去，人类的视觉决策 JSON 出来</em>
+    <strong>执行前先审阅 Agent 的计划</strong><br/>
+    <em>输入 JSON，打开窗口审阅，返回修改后的 JSON</em>
   </p>
   <p align="center">
     <a href="./README.md">🇬🇧 English</a> · <strong>🇨🇳 中文</strong>
@@ -18,101 +18,42 @@
 
 ---
 
-## 🧠 为什么需要 AVC？
-
-AI Agent（Codex CLI、Claude Code、Cursor、Gemini CLI……）在终端里**又快又强**。它们读代码、生成方案、执行命令，速度是人类的 100 倍。
-
-但当它们需要**人类拍板**时 —— 一个重构计划、一个架构变更、一个多步部署方案 —— 它们只会在终端里倒出 50 行等宽文字。人类被迫一行行阅读，在脑中重建结构，然后输入 "yes" 或 "no"。
-
-**这太反人类了。**
-
-> 对 Agent 而言，CLI 模式又快又好。
-> 但对人类而言，**视觉才拥有更高的信息密度。**
-
-人脑处理图像的速度是处理文字的 **60,000 倍**。为什么不把 Agent 的输出「升维」成可视化的交互界面，让人类用最擅长的方式做决策？
-
-**这就是 AVC 做的事。**
-
-## ✨ 它是什么？
-
-AVC 是一个 **3MB 的单二进制文件**，它做一件极其简单的事情：
-
-```bash
-echo '{"view":"plan","data":{...}}' | avc
-```
-
-1. 📥 从 `stdin` 读入 JSON
-2. 🖼️ 弹出原生 WebView 窗口，渲染出美观的交互式 UI
-3. 🖱️ 人类在窗口中拖拽、编辑、拍板
-4. 📤 把修改后的 JSON 输出到 `stdout`
-5. 💨 窗口关闭，Agent 继续执行
-
-**像 `fzf` 给了 CLI 用户「交互式选择」的能力，AVC 给了所有 CLI Agent「视觉交互」的能力。**
-
-```
-传统 CLI 管道:   agent | grep | jq | awk       (文字处理)
-AVC 管道:        agent | avc                    (视觉处理)
-```
-
-> ### v0.3.0 新特性
-> - **🌍 7 语言 UI** — `en`、`zh`、`ja`、`ko`、`es`、`fr`、`de`，通过 JSON 中的 `lang` 字段切换
-> - **🍺 Homebrew tap** — `brew install study8677/tap/avc`
-> - **📚 6 个真实场景示例** — 重构、CI/CD、故障应急、K8s 部署、数据迁移、代码审查
-> - **🧪 测试套件 + macOS CI** — 14 个用例，无需显示器即可跑
-> - **🐛 关键 `.gitignore` 修复** — 全新 clone 后 `install.sh` 终于能跑通了
->
-> 详情见[完整 Release notes](https://github.com/study8677/Agent_View_Controller-AVC/releases/tag/v0.3.0) 或 [CHANGELOG](CHANGELOG.md)。
-
 ## 🚀 快速开始
 
-### 安装
+AVC 把命令行里的计划或依赖图放进可编辑窗口。你可以调换顺序、改写步骤或跳过某一项。确认后，调用方从标准输出读回 JSON。AVC 本身不会执行这些步骤。
 
-**🍺 Homebrew（macOS / Linuxbrew，推荐）**
+### 在 macOS 上试一次
+
+Homebrew 的 [avc 配方](https://github.com/study8677/homebrew-tap/blob/main/Formula/avc.rb) 使用 [v0.4.0](https://github.com/study8677/Agent_View_Controller-AVC/releases/tag/v0.4.0) 的 macOS 预编译包，支持 Apple 芯片和 Intel。下面的命令可以在任意目录运行，无需下载仓库。
 
 ```bash
 brew install study8677/tap/avc
+avc --version
+printf '%s\n' '{"view":"plan","title":"文档检查","lang":"zh","editable":true,"data":{"steps":[{"id":1,"label":"检查安装命令","status":"pending"},{"id":2,"label":"添加截图","status":"pending"}]}}' | avc --no-threshold
 ```
 
-装完后 `brew info avc` 会打印把 skill 拷到 Claude Code / Codex / Gemini 的一行命令。
+点击第二步的「跳过」，再点击「确认执行」。返回的 JSON 中，第二步会带有 `"skipped":true`。取消或关闭窗口会退出并返回状态码 `130`，没有结果输出。
 
-**🚀 一键安装脚本**（从源码编译 + 自动给每个检测到的 Agent 装 skill）
+**需要本人确认时，请保留 `--no-threshold`。** 默认模式下，估算值不超过 3000 token 的内容会原样输出并返回 `0`。仅凭默认模式的成功退出码，无法判断是否有人看过计划。
 
-```bash
-curl -sSL https://raw.githubusercontent.com/study8677/Agent_View_Controller-AVC/main/install.sh | bash
-```
+<p align="center">
+  <img src="docs/plan-view-demo-cn.png" width="600" alt="AVC 可编辑的步骤列表" />
+</p>
 
-优先装到 `~/.local/bin`（无 sudo），找不到就回退到 `/usr/local/bin`。需要 Go ≥ 1.24。
+### 从源码体验内置示例
 
-<details>
-<summary>手动安装</summary>
+`demo` 已加入主分支，尚未包含在 v0.4.0 中。macOS 上需要 Go 1.25.6 或更新版本及 Xcode 命令行工具。
 
 ```bash
 git clone https://github.com/study8677/Agent_View_Controller-AVC.git
 cd Agent_View_Controller-AVC
-go build -o avc .
-install -m 755 avc ~/.local/bin/   # 或 sudo cp avc /usr/local/bin/
-
-# 为你的 Agent 安装 Skill
-mkdir -p ~/.codex/skills/avc  && cp skills/avc/SKILL.md ~/.codex/skills/avc/   # Codex CLI
-mkdir -p ~/.claude/skills/avc && cp skills/avc/SKILL.md ~/.claude/skills/avc/  # Claude Code
-mkdir -p ~/.gemini/skills/avc && cp skills/avc/SKILL.md ~/.gemini/skills/avc/  # Gemini CLI
+CGO_ENABLED=1 go build -o avc .
+./avc demo            # 直接打开计划，无需标准输入
+./avc demo graph      # 打开依赖图
+./avc demo --print    # 只打印示例输入，不打开窗口
 ```
 
-</details>
-
-### 试一试
-
-```bash
-cat examples/execution-plan.json | ./avc
-```
-
-一个原生窗口弹出：
-
-<p align="center">
-  <img src="docs/plan-view-demo-cn.png" width="600" alt="AVC Plan 视图演示" />
-</p>
-
-你可以拖拽步骤排序、编辑文字、跳过步骤、添加新步骤，然后点击 **✅ 确认执行** —— 修改后的 JSON 出现在终端。
+[可执行脚本](examples/review-plan.sh) 演示如何保留取消状态。用本地构建的版本试运行 `AVC_BIN=./avc ./examples/review-plan.sh`。其他安装方式见 [install.sh](install.sh)，该脚本会同时安装 Agent 技能，可能覆盖已有的同名文件。
 
 ## 📖 使用示例
 
@@ -134,7 +75,7 @@ echo '{
       {"id": 7, "label": "撤除维护页面", "status": "pending"}
     ]
   }
-}' | ./avc
+}' | avc --no-threshold
 ```
 
 > 💡 人类可以：重排步骤顺序（比如把冒烟测试提前）、跳过已完成的备份、或者添加一个「在 Slack 通知团队」的新步骤。
@@ -158,35 +99,30 @@ echo '{
       {"id": 8, "label": "废弃 REST 端点", "status": "pending"}
     ]
   }
-}' | ./avc
+}' | avc --no-threshold
 ```
 
 ### 示例 3：捕获人类修改后的结果
 
 ```bash
-# Agent 捕获人类批准的计划
-RESULT=$(cat examples/execution-plan.json | ./avc)
-
-if [ $? -eq 0 ]; then
+# 在仓库目录中运行，需要 avc 和 jq
+if RESULT=$(avc --no-threshold < examples/execution-plan.json); then
   echo "✅ 人类已批准："
-  echo "$RESULT" | jq '.data.steps[] | select(.skipped != true) | .label'
+  printf '%s\n' "$RESULT" | jq '.data.steps[] | select(.skipped != true) | .label'
   # Agent 只执行批准的、未跳过的步骤
 else
-  echo "❌ 人类取消了计划"
+  printf '审阅已停止（退出码 %s）\n' "$?" >&2
 fi
 ```
 
 ### 更多示例
 
-[`examples/`](./examples/) 目录里有 **7 个开箱即用的真实场景**：代码重构、CI/CD、生产故障响应、Kubernetes 部署、数据迁移、代码评审——覆盖 4 种 UI 语言（en/zh/ja/fr）。每个文件的 `token_count` 都设计成会触发弹窗，无需 `--no-threshold`：
+[示例目录](examples/README.md) 提供 9 个 JSON 文件，涵盖计划和依赖图两种视图。在仓库目录中运行以下命令。
 
 ```bash
-cat examples/incident-response.json | avc   # zh — 生产数据库故障响应手册
-cat examples/kubernetes-deploy.json | avc   # ja — 无状态服务上线
-cat examples/data-migration.json   | avc   # fr — PostgreSQL → MongoDB
+avc --no-threshold < examples/incident-response.json
+avc --no-threshold < examples/graph-microservices.json
 ```
-
-详细索引见 [`examples/README.md`](./examples/README.md)。
 
 ## 📊 支持的视图
 
@@ -271,7 +207,7 @@ stdin JSON ──→ AVC 读取 ──→ 判断 token 数
 ```
 
 - 如果 JSON 包含 `token_count` 字段 → 使用该值
-- 否则 → 根据字节长度估算（`字节数 / 3`）
+- 未提供或为零时，分别估算 ASCII 和多字节文本
 - 如果 token 数 ≤ 阈值 → 透传模式（退出码 `0`，原始 JSON 输出到 stdout）
 
 ### CLI 参数
@@ -328,7 +264,7 @@ cp -r skills/avc/ your-project/skills/avc/
 当你生成复杂的执行计划（>3 步骤）、架构变更或多文件重构方案时，
 将其输出为 AVC 兼容的 JSON 并通过 `avc` 管道传给人类进行可视化审查：
 
-    echo '{"view":"plan","title":"...","data":{"steps":[...]}}' | avc
+    echo '{"view":"plan","title":"...","data":{"steps":[...]}}' | avc --no-threshold
 
 命令会阻塞直到人类确认。捕获 stdout 获取人类修改后的计划，然后按计划执行。
 ```
@@ -342,7 +278,7 @@ echo '{"view":"plan","title":"重构认证模块","data":{"steps":[
   {"id":2,"label":"创建 JWT 服务","status":"pending"},
   {"id":3,"label":"更新路由处理器","status":"pending"},
   {"id":4,"label":"添加集成测试","status":"pending"}
-]}}' | avc
+]}}' | avc --no-threshold
 ```
 
 ### 💬 Claude Code
@@ -355,7 +291,7 @@ echo '{"view":"plan","title":"重构认证模块","data":{"steps":[
 当需要展示复杂执行计划时，使用 `avc` 可视化工具代替纯文本输出。
 构造包含 view 类型和数据的 JSON 对象，通过管道传给 `avc`：
 
-    echo '<json>' | avc
+    echo '<json>' | avc --no-threshold
 
 这会打开一个可视化 UI 让人类审查和修改计划。
 修改后的 JSON 通过 stdout 返回。请等待返回后再继续。
@@ -370,7 +306,7 @@ echo '{"view":"plan","title":"重构认证模块","data":{"steps":[
 
 生成多步骤计划时，使用 `avc` 进行可视化人类审查：
 1. 构造符合 view:"plan" schema 的 JSON
-2. 运行: echo '<json>' | avc
+2. 运行: echo '<json>' | avc --no-threshold
 3. 读取 stdout 获取人类批准的计划
 4. 执行批准的步骤
 ```

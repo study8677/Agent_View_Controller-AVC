@@ -2,6 +2,8 @@ package main
 
 import (
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -160,6 +162,13 @@ func TestDecide_ThresholdZeroAlwaysRenders(t *testing.T) {
 // ───── install-skill subcommand ─────
 
 func TestDispatchSubcommand(t *testing.T) {
+	// Routing calls the real installer. Never write to a developer's home.
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	if err := os.Mkdir(filepath.Join(home, ".codex"), 0o755); err != nil {
+		t.Fatal(err)
+	}
 	cases := []struct {
 		name        string
 		args        []string
@@ -172,15 +181,17 @@ func TestDispatchSubcommand(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			// We can't actually invoke runInstallSkill here without touching the
-			// filesystem; just verify the routing decision. install-skill with
-			// no detectable agent in a sandbox will exit non-zero, but that's
-			// the handler's business, not the dispatcher's.
 			handled, _ := dispatchSubcommand(c.args)
 			if handled != c.wantHandled {
 				t.Errorf("dispatchSubcommand(%v): handled=%v, want %v", c.args, handled, c.wantHandled)
 			}
 		})
+	}
+	for _, agent := range []string{".claude", ".codex"} {
+		content, err := os.ReadFile(filepath.Join(home, agent, "skills", "avc", "SKILL.md"))
+		if err != nil || string(content) != skillMarkdown {
+			t.Fatalf("%s installation in isolated home failed: %v", agent, err)
+		}
 	}
 }
 
