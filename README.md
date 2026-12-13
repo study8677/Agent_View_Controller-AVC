@@ -24,11 +24,18 @@ Review a plan or dependency graph from the terminal. Reorder steps, edit a label
 
 ### Try a review on macOS
 
-The [Homebrew formula](https://github.com/study8677/homebrew-tap/blob/main/Formula/avc.rb) installs the [v0.4.0 macOS binaries](https://github.com/study8677/Agent_View_Controller-AVC/releases/tag/v0.4.0) for Apple silicon or Intel. Run this from any directory, without cloning the repository.
+The [Homebrew formula](https://github.com/study8677/homebrew-tap/blob/main/Formula/avc.rb) installs pre-built macOS binaries for Apple silicon or Intel. Run this from any directory, without cloning the repository.
 
 ```bash
 brew install study8677/tap/avc
 avc --version
+avc demo            # Open an interactive plan without stdin
+avc demo graph      # Open an interactive dependency graph
+```
+
+Or pipe JSON directly:
+
+```bash
 printf '%s\n' '{"view":"plan","title":"Review docs","editable":true,"data":{"steps":[{"id":1,"label":"Check the install command","status":"pending"},{"id":2,"label":"Add a screenshot","status":"pending"}]}}' | avc --no-threshold
 ```
 
@@ -37,19 +44,21 @@ Click **Skip** on the second step, then **Confirm**. Look for `"skipped":true` o
 **Keep `--no-threshold` when you need human confirmation.** By default, input at or below 3,000 tokens passes through unchanged with exit code `0`. A successful default invocation alone cannot establish that anyone reviewed the plan.
 
 <p align="center">
+  <img src="docs/avc-demo.gif" width="720" alt="30-second interactive walkthrough of avc demo and avc demo graph" />
+</p>
+
+<p align="center">
   <img src="docs/plan-view-demo-en.png" width="600" alt="An editable list of steps in AVC" />
 </p>
 
-### Try the built-in demos from source
+### Build from source (optional)
 
-The `demo` command is on main and has not shipped in v0.4.0. On macOS, use Go 1.25.6 or newer and the Xcode Command Line Tools.
+On macOS, use Go 1.25.6 or newer and the Xcode Command Line Tools.
 
 ```bash
 git clone https://github.com/study8677/Agent_View_Controller-AVC.git
 cd Agent_View_Controller-AVC
 CGO_ENABLED=1 go build -o avc .
-./avc demo            # Open a plan without stdin
-./avc demo graph      # Open a dependency graph
 ./avc demo --print    # Print sample input without opening a window
 ```
 
@@ -240,64 +249,48 @@ AVC is **agent-agnostic** — it works with any AI coding agent that can execute
 
 ### ⭐ Method 1: Install as a Skill (Recommended)
 
-The easiest way. Copy the skill folder into your agent's skills directory — works globally across all projects:
+The easiest way. Install AVC's bundled `SKILL.md` directly into your agent's skills directory — works globally across all projects:
 
 ```bash
-# For Gemini CLI / Antigravity
-cp -r skills/avc/ ~/.gemini/skills/avc/
+# Auto-detect installed agents (~/.codex, ~/.claude, ~/.gemini, ~/.copilot)
+avc install-skill
 
-# For any project with a skills/ directory
-cp -r skills/avc/ your-project/skills/avc/
+# Or specify agents explicitly
+avc install-skill claude codex
 ```
 
 Once installed, the agent **automatically knows** when and how to use AVC. No per-project configuration needed.
 
-### Method 2: Per-Project Config Files
+### Method 2: Real CLI Invocations & Per-Project Config
+
+See [docs/agent-integrations.md](docs/agent-integrations.md) for complete end-to-end recipes.
 
 ### With OpenAI Codex CLI
 
-Add the included `AGENTS.md` to your project root (already provided in this repo).
-
-```markdown
-## Visual Decision Tool
-
-When you generate a complex execution plan (>3 steps), architecture change,
-or multi-file refactoring plan, output it as AVC-compatible JSON and pipe
-it through `avc` for human visual review:
-
-    echo '{"view":"plan","title":"...","data":{"steps":[...]}}' | avc --no-threshold
-
-The command blocks until the human confirms. Capture stdout to get the
-human-modified plan, then execute accordingly.
-```
-
-Then Codex will automatically use AVC when it generates complex plans:
+Add the included `AGENTS.md` to your project root (already provided in this repo), or install the skill with `avc install-skill codex`:
 
 ```bash
-# Codex generates a plan → pipes to AVC → waits for human → continues
-echo '{"view":"plan","title":"Refactor Auth Module","data":{"steps":[
-  {"id":1,"label":"Extract auth middleware","status":"pending"},
-  {"id":2,"label":"Create JWT service","status":"pending"},
-  {"id":3,"label":"Update route handlers","status":"pending"},
-  {"id":4,"label":"Add integration tests","status":"pending"}
-]}}' | avc --no-threshold
+# Interactive Codex session
+codex "Design the billing + webhook microservice topology as AVC graph JSON, pipe it through avc --no-threshold, and wait for confirmation."
+
+# Non-interactive script wrapper (offline replay by default; RUN_CODEX=1 for live `codex exec`)
+./examples/codex-review.sh
 ```
+
+> Note: Inside Codex's sandbox on macOS, approve host execution when `avc` opens the native WKWebView window.
 
 ### With Claude Code
 
-In your project's `CLAUDE.md` or system prompt:
+Install the skill (`avc install-skill claude`) or add an AVC rule to your project's `CLAUDE.md`, then invoke Claude Code with `Bash(avc *)` allowed:
 
-```markdown
-## AVC Integration
+```bash
+# Non-interactive Claude Code invocation piping a plan through AVC
+claude -p \
+  --allowedTools "Bash(avc *)" \
+  "Generate a 4-step database migration plan as AVC JSON, pipe it to avc --no-threshold, and summarize only non-skipped steps. Abort if avc exits 130."
 
-For complex execution plans, use the `avc` visual tool instead of
-printing plain text. Construct a JSON object with view type and data,
-then pipe it through `avc`:
-
-    echo '<json>' | avc --no-threshold
-
-This opens a visual UI for the human to review and modify the plan.
-The modified JSON is returned via stdout. Wait for it before proceeding.
+# Runnable wrapper (offline replay by default; RUN_CLAUDE=1 for live `claude -p`)
+./examples/claude-code-plan.sh
 ```
 
 ### With Cursor (AI IDE)

@@ -24,11 +24,18 @@ AVC 把命令行里的计划或依赖图放进可编辑窗口。你可以调换�
 
 ### 在 macOS 上试一次
 
-Homebrew 的 [avc 配方](https://github.com/study8677/homebrew-tap/blob/main/Formula/avc.rb) 使用 [v0.4.0](https://github.com/study8677/Agent_View_Controller-AVC/releases/tag/v0.4.0) 的 macOS 预编译包，支持 Apple 芯片和 Intel。下面的命令可以在任意目录运行，无需下载仓库。
+Homebrew 的 [avc 配方](https://github.com/study8677/homebrew-tap/blob/main/Formula/avc.rb) 提供 Apple 芯片和 Intel 的 macOS 预编译包。下面的命令可以在任意目录运行，无需下载仓库。
 
 ```bash
 brew install study8677/tap/avc
 avc --version
+avc demo            # 直接打开内置计划示例，无需标准输入
+avc demo graph      # 直接打开内置依赖图示例
+```
+
+或者通过标准输入管道传入 JSON：
+
+```bash
 printf '%s\n' '{"view":"plan","title":"文档检查","lang":"zh","editable":true,"data":{"steps":[{"id":1,"label":"检查安装命令","status":"pending"},{"id":2,"label":"添加截图","status":"pending"}]}}' | avc --no-threshold
 ```
 
@@ -37,19 +44,21 @@ printf '%s\n' '{"view":"plan","title":"文档检查","lang":"zh","editable":true
 **需要本人确认时，请保留 `--no-threshold`。** 默认模式下，估算值不超过 3000 token 的内容会原样输出并返回 `0`。仅凭默认模式的成功退出码，无法判断是否有人看过计划。
 
 <p align="center">
+  <img src="docs/avc-demo.gif" width="720" alt="AVC plan 与 graph 视图 30 秒交互演示" />
+</p>
+
+<p align="center">
   <img src="docs/plan-view-demo-cn.png" width="600" alt="AVC 可编辑的步骤列表" />
 </p>
 
-### 从源码体验内置示例
+### 从源码构建（可选）
 
-`demo` 已加入主分支，尚未包含在 v0.4.0 中。macOS 上需要 Go 1.25.6 或更新版本及 Xcode 命令行工具。
+macOS 上需要 Go 1.25.6 或更新版本及 Xcode 命令行工具。
 
 ```bash
 git clone https://github.com/study8677/Agent_View_Controller-AVC.git
 cd Agent_View_Controller-AVC
 CGO_ENABLED=1 go build -o avc .
-./avc demo            # 直接打开计划，无需标准输入
-./avc demo graph      # 打开依赖图
 ./avc demo --print    # 只打印示例输入，不打开窗口
 ```
 
@@ -240,61 +249,48 @@ AVC 是 **Agent-agnostic（不绑定任何 Agent）** 的工具。任何能执�
 
 ### ⭐ 方式一：安装为 Skill（推荐）
 
-最简单的方式。把 skill 文件夹拷到你的 Agent 的 skills 目录——全局生效，无需每个项目单独配置：
+最简单的方式。使用内置命令将 `SKILL.md` 安装到你的 Agent skills 目录——全局生效，无需每个项目单独配置：
 
 ```bash
-# Gemini CLI / Antigravity
-cp -r skills/avc/ ~/.gemini/skills/avc/
+# 自动检测已安装的 Agent（~/.codex, ~/.claude, ~/.gemini, ~/.copilot）
+avc install-skill
 
-# 或者复制到任何项目的 skills/ 目录
-cp -r skills/avc/ your-project/skills/avc/
+# 或显式指定 Agent
+avc install-skill claude codex
 ```
 
 安装后，Agent **自动知道**何时以及如何使用 AVC。无需额外配置。
 
-### 方式二：每个项目单独配置
+### 方式二：真实 CLI 调用与项目级配置
+
+完整集成说明见 [docs/agent-integrations.md](docs/agent-integrations.md)。
 
 ### 🔧 OpenAI Codex CLI
 
-在项目根目录放入 `AGENTS.md`（本仓库已提供）。
-
-```markdown
-## 视觉决策工具
-
-当你生成复杂的执行计划（>3 步骤）、架构变更或多文件重构方案时，
-将其输出为 AVC 兼容的 JSON 并通过 `avc` 管道传给人类进行可视化审查：
-
-    echo '{"view":"plan","title":"...","data":{"steps":[...]}}' | avc --no-threshold
-
-命令会阻塞直到人类确认。捕获 stdout 获取人类修改后的计划，然后按计划执行。
-```
-
-Codex 会自动在生成复杂计划时使用 AVC：
+在项目根目录放入 `AGENTS.md`（本仓库已提供），或运行 `avc install-skill codex` 安装全局技能：
 
 ```bash
-# Codex 生成计划 → 管道传给 AVC → 等待人类 → 继续执行
-echo '{"view":"plan","title":"重构认证模块","data":{"steps":[
-  {"id":1,"label":"抽取认证中间件","status":"pending"},
-  {"id":2,"label":"创建 JWT 服务","status":"pending"},
-  {"id":3,"label":"更新路由处理器","status":"pending"},
-  {"id":4,"label":"添加集成测试","status":"pending"}
-]}}' | avc --no-threshold
+# 交互式 Codex 会话
+codex "设计账单与 Webhook 微服务拓扑图（AVC graph JSON），通过 avc --no-threshold 管道让人类确认后再继续。"
+
+# 可运行脚本示例（默认离线回放 graph-microservices.json；设置 RUN_CODEX=1 调用真实 codex exec）
+./examples/codex-review.sh
 ```
+
+> 说明：在 macOS 的 Codex 沙箱中打开原生 WKWebView 窗口需要访问 WindowServer，请在弹出授权时允许主机执行。
 
 ### 💬 Claude Code
 
-在项目的 `CLAUDE.md` 或系统提示中添加：
+安装技能（`avc install-skill claude`）或在项目 `CLAUDE.md` 中配置 AVC 规则，并在调用时放行 `Bash(avc *)`：
 
-```markdown
-## AVC 集成
+```bash
+# 非交互式 Claude Code 调用并经由 AVC 审阅
+claude -p \
+  --allowedTools "Bash(avc *)" \
+  "生成一个 4 步数据库迁移计划的 AVC JSON，通过 avc --no-threshold 管道审阅，并只汇总未跳过步骤；若退出码为 130 则中止。"
 
-当需要展示复杂执行计划时，使用 `avc` 可视化工具代替纯文本输出。
-构造包含 view 类型和数据的 JSON 对象，通过管道传给 `avc`：
-
-    echo '<json>' | avc --no-threshold
-
-这会打开一个可视化 UI 让人类审查和修改计划。
-修改后的 JSON 通过 stdout 返回。请等待返回后再继续。
+# 可运行脚本示例（默认离线回放 code-refactor.json；设置 RUN_CLAUDE=1 调用真实 claude -p）
+./examples/claude-code-plan.sh
 ```
 
 ### 🖱️ Cursor（AI IDE）

@@ -5,11 +5,20 @@ All notable changes to AVC (Agent View Controller) are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## Unreleased
+## [0.5.0] - 2026-12-13
 
-- Run `avc demo` or `avc demo graph` for an interactive example from any directory. Add `--print` before the view name to inspect the input without a window.
-- Isolate installer tests in a temporary home so they cannot replace personal agent skills.
-- Make review examples always open a window, including short plans.
+### Added
+- Built-in `avc demo` and `avc demo graph` subcommands with embedded sample payloads (`examples/first-review.json`, `examples/graph-microservices.json`), plus `--print` to inspect input JSON without opening a window.
+- `examples/review-plan.sh` wrapper demonstrating exit code `130` cancellation handling.
+- Real Claude Code (`claude -p`) and OpenAI Codex CLI (`codex exec`) invocation examples and runnable wrapper scripts (`docs/agent-integrations.md`, `examples/claude-code-plan.sh`, `examples/codex-review.sh`).
+- ~30-second interactive walkthrough GIF (`docs/avc-demo.gif`) covering `avc demo` and `avc demo graph`.
+
+### Changed
+- Made review examples explicitly pass `--no-threshold` so short plans always open for human review.
+- Updated both READMEs with `avc install-skill`, `avc demo`, and real Claude Code / Codex invocation examples.
+
+### Fixed
+- Isolated installer tests (`TestDispatchSubcommand`) in a temporary `HOME` so `go test` cannot overwrite personal agent skills.
 
 ## [0.4.0] - 2026-05-19
 
@@ -62,6 +71,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 Initial public release: plan view with drag-to-reorder editing.
 
+[0.5.0]: https://github.com/study8677/Agent_View_Controller-AVC/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/study8677/Agent_View_Controller-AVC/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/study8677/Agent_View_Controller-AVC/compare/v0.1.0...v0.3.0
 [0.1.0]: https://github.com/study8677/Agent_View_Controller-AVC/releases/tag/v0.1.0
