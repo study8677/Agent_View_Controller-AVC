@@ -1,0 +1,237 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import vm from 'node:vm';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const repoRoot = path.resolve(__dirname, '..');
+
+function createHarness(viewName) {
+  const docListeners = new Map();
+  const bodyClasses = new Set();
+  const btnClasses = new Set();
+  const elements = new Map();
+
+  function makeClassList(set) {
+    return {
+      add: (c) => set.add(c),
+      remove: (c) => set.delete(c),
+      contains: (c) => set.has(c),
+      toggle: (c, force) => {
+        if (force === undefined) {
+          if (set.has(c)) { set.delete(c); return false; }
+          set.add(c); return true;
+        }
+        if (force) set.add(c); else set.delete(c);
+        return !!force;
+      },
+    };
+  }
+
+  function getElement(id) {
+    if (!elements.has(id)) {
+      elements.set(id, {
+        id,
+        textContent: '',
+        innerHTML: '',
+        style: {},
+        classList: makeClassList(id === 'graph-edge-btn' ? btnClasses : new Set()),
+        setAttribute() {},
+        getAttribute() { return null; },
+        appendChild() {},
+        addEventListener() {},
+        blur() { this.blurred = true; },
+        focus() {},
+        querySelector() { return null; },
+        querySelectorAll() { return []; },
+      });
+    }
+    return elements.get(id);
+  }
+
+  const state = {
+    canceled: 0,
+    confirmed: 0,
+    renderGraphCalls: 0,
+  };
+
+  const document = {
+    activeElement: { tagName: 'BODY', isContentEditable: false, blur() {} },
+    body: { classList: makeClassList(bodyClasses) },
+    addEventListener(type, fn) {
+      if (!docListeners.has(type)) docListeners.set(type, []);
+      docListeners.get(type).push(fn);
+    },
+    removeEventListener(type, fn) {
+      const list = docListeners.get(type);
+      if (!list) return;
+      const idx = list.indexOf(fn);
+      if (idx >= 0) list.splice(idx, 1);
+    },
+    getElementById: getElement,
+    querySelector: () => null,
+    querySelectorAll: () => [],
+    createElement: (tag) => ({
+      tagName: tag.toUpperCase(),
+      textContent: '',
+      innerHTML: '',
+      style: {},
+      classList: makeClassList(new Set()),
+      setAttribute() {},
+      appendChild() {},
+    }),
+  };
+
+  const sandbox = {
+    console,
+    document,
+    window: { getSelection: () => ({ removeAllRanges() {}, addRange() {} }) },
+    setTimeout: () => 0,
+    clearTimeout: () => {},
+    Math,
+    JSON,
+    Object,
+    Array,
+    Map,
+    Set,
+    Number,
+    String,
+    parseInt,
+    CSS: { escape: (s) => String(s) },
+  };
+
+  const context = vm.createContext(sandbox);
+
+  const appCode = fs.readFileSync(path.join(repoRoot, 'ui/app.js'), 'utf8');
+  const planCode = fs.readFileSync(path.join(repoRoot, 'ui/views/plan.js'), 'utf8');
+  const graphCode = fs.readFileSync(path.join(repoRoot, 'ui/views/graph.js'), 'utf8');
+
+  vm.runInContext(appCode, context, { filename: 'ui/app.js' });
+  vm.runInContext(planCode, context, { filename: 'ui/views/plan.js' });
+  vm.runInContext(graphCode, context, { filename: 'ui/views/graph.js' });
+
+  // Override handleCancel / handleConfirm and supply synthetic inputData/currentState
+  vm.runInContext(`
+    handleCancel = () => { __state.canceled++; };
+    handleConfirm = () => { __state.confirmed++; };
+    t = I18N.en;
+    inputData = {
+      view: ${JSON.stringify(viewName)},
+      editable: true,
+      data: ${viewName === 'graph'
+        ? JSON.stringify({
+            nodes: [
+              { id: 'n1', label: 'Start', x: 100, y: 100 },
+              { id: 'n2', label: 'End', x: 300, y: 100 },
+            ],
+            edges: [],
+          })
+        : JSON.stringify({
+            steps: [
+              { id: 1, label: 'Step 1', status: 'pending' },
+              { id: 2, label: 'Step 2', status: 'pending' },
+            ],
+          })},
+    };
+    currentState = JSON.parse(JSON.stringify(inputData));
+    renderGraphContent = () => { __state.renderGraphCalls++; };
+    updateInfo = () => {};
+    installKeyboardShortcuts();
+  `, Object.assign(context, { __state: state }));
+
+  function dispatchKey(key, extra = {}) {
+    let defaultPrevented = false;
+    const evt = {
+      key,
+      metaKey: false,
+      ctrlKey: false,
+      altKey: false,
+      shiftKey: false,
+      ...extra,
+      preventDefault() { defaultPrevented = true; },
+    };
+    for (const fn of docListeners.get('keydown') || []) {
+      fn(evt);
+    }
+    return { defaultPrevented };
+  }
+
+  return { context, state, bodyClasses, btnClasses, elements, dispatchKey, document };
+}
+
+test('graph: Escape cancels Add Edge before selecting first node without cancelling review', () => {
+  const h = createHarness('graph');
+  vm.runInContext(`
+    currentState.data.nodes[0].label = 'Edited Start';
+    graphStartEdge();
+  `, h.context);
+
+  assert.equal(vm.runInContext('graphState.drawingEdge', h.context), true);
+  assert.equal(h.bodyClasses.has('graph-edge-mode'), true);
+  assert.equal(h.btnClasses.has('active'), true);
+
+  const evt = h.dispatchKey('Escape');
+  assert.equal(evt.defaultPrevented, true);
+  assert.equal(h.state.canceled, 0);
+  assert.equal(vm.runInContext('graphState.drawingEdge', h.context), false);
+  assert.equal(vm.runInContext('graphState.pendingEdgeStart', h.context), null);
+  assert.equal(h.bodyClasses.has('graph-edge-mode'), false);
+  assert.equal(h.btnClasses.has('active'), false);
+  assert.equal(vm.runInContext('currentState.data.nodes[0].label', h.context), 'Edited Start');
+  assert.ok(h.state.renderGraphCalls >= 1);
+});
+
+test('graph: Escape cancels Add Edge after selecting first node without cancelling review', () => {
+  const h = createHarness('graph');
+  vm.runInContext(`
+    currentState.data.nodes[1].label = 'Edited End';
+    graphStartEdge();
+    graphHandleEdgeModeClick('n1');
+  `, h.context);
+
+  assert.equal(vm.runInContext('graphState.drawingEdge', h.context), true);
+  assert.equal(vm.runInContext('graphState.pendingEdgeStart', h.context), 'n1');
+
+  const evt = h.dispatchKey('Escape');
+  assert.equal(evt.defaultPrevented, true);
+  assert.equal(h.state.canceled, 0);
+  assert.equal(vm.runInContext('graphState.drawingEdge', h.context), false);
+  assert.equal(vm.runInContext('graphState.pendingEdgeStart', h.context), null);
+  assert.equal(h.bodyClasses.has('graph-edge-mode'), false);
+  assert.equal(h.btnClasses.has('active'), false);
+  assert.equal(vm.runInContext('currentState.data.nodes[1].label', h.context), 'Edited End');
+  assert.equal(vm.runInContext('currentState.data.edges.length', h.context), 0);
+});
+
+test('graph: Escape outside edge mode still cancels the review', () => {
+  const h = createHarness('graph');
+  const evt = h.dispatchKey('Escape');
+  assert.equal(evt.defaultPrevented, true);
+  assert.equal(h.state.canceled, 1);
+});
+
+test('graph: Escape while editing a label blurs active element without cancelling review or edge mode', () => {
+  const h = createHarness('graph');
+  let blurred = false;
+  h.document.activeElement = { tagName: 'SPAN', isContentEditable: true, blur() { blurred = true; } };
+  vm.runInContext('graphStartEdge();', h.context);
+
+  const evt = h.dispatchKey('Escape');
+  assert.equal(evt.defaultPrevented, true);
+  assert.equal(blurred, true);
+  assert.equal(h.state.canceled, 0);
+  assert.equal(vm.runInContext('graphState.drawingEdge', h.context), true);
+});
+
+test('plan: Escape still cancels review and Cmd/Ctrl+Enter still confirms', () => {
+  const h = createHarness('plan');
+  const esc = h.dispatchKey('Escape');
+  assert.equal(esc.defaultPrevented, true);
+  assert.equal(h.state.canceled, 1);
+
+  const confirm = h.dispatchKey('Enter', { ctrlKey: true });
+  assert.equal(confirm.defaultPrevented, true);
+  assert.equal(h.state.confirmed, 1);
+});
