@@ -299,12 +299,15 @@ function installKeyboardShortcuts() {
     const editing = isUserEditing();
 
     if (e.key === 'Escape') {
-      e.preventDefault();
       if (editing) {
+        e.preventDefault();
         document.activeElement.blur();
-      } else {
-        handleCancel();
+        return;
       }
+      const viewHandler = KEY_HANDLERS[inputData?.view];
+      if (viewHandler && viewHandler(e)) return;
+      e.preventDefault();
+      handleCancel();
       return;
     }
 
