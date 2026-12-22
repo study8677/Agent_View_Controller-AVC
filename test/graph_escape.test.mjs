@@ -30,6 +30,19 @@ function createHarness(viewName) {
     };
   }
 
+  const timers = [];
+  const stepItems = new Map();
+  function getStepItem(index) {
+    if (!stepItems.has(index)) {
+      stepItems.set(index, {
+        dataset: { index: String(index) },
+        classList: makeClassList(new Set()),
+        scrollIntoView() {},
+      });
+    }
+    return stepItems.get(index);
+  }
+
   function getElement(id) {
     if (!elements.has(id)) {
       elements.set(id, {
@@ -71,7 +84,10 @@ function createHarness(viewName) {
       if (idx >= 0) list.splice(idx, 1);
     },
     getElementById: getElement,
-    querySelector: () => null,
+    querySelector: (selector) => {
+      const step = /^\.step-item\[data-index="(\d+)"\]$/.exec(selector);
+      return step ? getStepItem(Number(step[1])) : null;
+    },
     querySelectorAll: () => [],
     createElement: (tag) => ({
       tagName: tag.toUpperCase(),
@@ -88,7 +104,7 @@ function createHarness(viewName) {
     console,
     document,
     window: { getSelection: () => ({ removeAllRanges() {}, addRange() {} }) },
-    setTimeout: () => 0,
+    setTimeout: (fn) => { timers.push(fn); return timers.length; },
     clearTimeout: () => {},
     Math,
     JSON,
@@ -158,7 +174,7 @@ function createHarness(viewName) {
     return { defaultPrevented };
   }
 
-  return { context, state, bodyClasses, btnClasses, elements, dispatchKey, document };
+  return { context, state, bodyClasses, btnClasses, elements, dispatchKey, document, timers };
 }
 
 test('graph: Escape cancels Add Edge before selecting first node without cancelling review', () => {
@@ -234,4 +250,50 @@ test('plan: Escape still cancels review and Cmd/Ctrl+Enter still confirms', () =
   const confirm = h.dispatchKey('Enter', { ctrlKey: true });
   assert.equal(confirm.defaultPrevented, true);
   assert.equal(h.state.confirmed, 1);
+});
+
+
+function planWithABC(h) {
+  vm.runInContext(`
+    currentState.data.steps = [
+      { id: 1, label: 'A', status: 'pending' },
+      { id: 2, label: 'B', status: 'pending' },
+      { id: 3, label: 'C', status: 'pending' },
+    ];
+    focusedIndex = 0;
+  `, h.context);
+}
+const stepLabels = (h) => JSON.parse(vm.runInContext('JSON.stringify(currentState.data.steps.map(s => s.label))', h.context));
+
+for (const key of ['Delete', 'Backspace']) test(`plan: ${key} removes the step that was targeted before focus moved`, () => {
+  const h = createHarness('plan');
+  planWithABC(h);
+  h.dispatchKey(key);
+  assert.equal(h.timers.length, 1);
+  h.dispatchKey('ArrowDown');
+  assert.equal(vm.runInContext('focusedIndex', h.context), 1);
+  h.timers.shift()();
+  assert.deepEqual(stepLabels(h), ['B', 'C']);
+  assert.equal(vm.runInContext('focusedIndex', h.context), 0);
+});
+
+test('plan: reordering during the removal delay still deletes the original step', () => {
+  const h = createHarness('plan');
+  planWithABC(h);
+  h.dispatchKey('Delete');
+  h.dispatchKey('ArrowDown');
+  h.dispatchKey('ArrowUp', { altKey: true }); // move focused B above A
+  assert.deepEqual(stepLabels(h), ['B', 'A', 'C']);
+  h.timers.shift()();
+  assert.deepEqual(stepLabels(h), ['B', 'C']);
+});
+
+test('plan: a delayed delete does nothing when its step is already gone', () => {
+  const h = createHarness('plan');
+  planWithABC(h);
+  h.dispatchKey('Delete');
+  vm.runInContext('deleteStep(0)', h.context); // A is removed before the timer fires
+  assert.deepEqual(stepLabels(h), ['B', 'C']);
+  h.timers.shift()();
+  assert.deepEqual(stepLabels(h), ['B', 'C']);
 });
