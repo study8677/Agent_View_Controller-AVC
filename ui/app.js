@@ -256,6 +256,8 @@ let confirming = false; // guard against double-confirm via keyboard spam
 function handleConfirm() {
   if (confirming) return;
   confirming = true;
+  // Capture the accepted state now, before the success animation.
+  const result = JSON.stringify(currentState);
 
   const overlay = document.createElement('div');
   overlay.className = 'done-overlay';
@@ -266,7 +268,7 @@ function handleConfirm() {
   document.body.appendChild(overlay);
 
   setTimeout(() => {
-    window.confirmResult(JSON.stringify(currentState));
+    window.confirmResult(result);
   }, 600);
 }
 

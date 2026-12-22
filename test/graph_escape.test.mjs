@@ -542,3 +542,32 @@ test('graph: Ctrl+Enter does not blur a graph editor', () => {
   assert.equal(h.state.results.length, 1);
   assert.equal(h.state.results[0].data.nodes[0].label, 'Start');
 });
+
+test('plan: confirmation returns the committed edits, not later keyboard changes', () => {
+  const h = createHarness('plan', true);
+  h.dispatchKey(' '); // Keep the first step skipped.
+  focusSyntheticEditor(h, 1, 'Revised step');
+  h.dispatchKey('Enter', { ctrlKey: true }); // Commits the second step's label.
+
+  h.dispatchKey(' '); // A later shortcut must not change the result.
+  h.dispatchKey('Enter', { ctrlKey: true });
+  assert.equal(h.state.results.length, 0);
+  assert.equal(h.timers.length, 1);
+  h.timers.shift()();
+  assert.deepEqual(h.state.results, [{
+    view: 'plan', editable: true, data: { steps: [
+      { id: 1, label: 'Step 1', status: 'pending', skipped: true },
+      { id: 2, label: 'Revised step', status: 'pending' },
+    ] },
+  }]);
+});
+
+test('plan: a later label blur does not replace the result of the confirm action', () => {
+  const h = createHarness('plan', true);
+  vm.runInContext('handleConfirm()', h.context);
+  const editor = focusSyntheticEditor(h, 0, 'Late edit');
+  editor.blur();
+  h.timers.shift()();
+  assert.equal(h.state.results.length, 1);
+  assert.equal(h.state.results[0].data.steps[0].label, 'Step 1');
+});
