@@ -168,8 +168,7 @@ function handlePlanKey(e) {
   // Navigation
   if (k === 'ArrowDown' || k === 'j' || k === 'J') {
     if (focusedIndex < steps.length - 1) {
-      focusedIndex++;
-      setFocusedIndex(focusedIndex); // refresh classes
+      setFocusedIndex(focusedIndex + 1);
       scrollFocusedIntoView();
     }
     e.preventDefault();
@@ -177,8 +176,7 @@ function handlePlanKey(e) {
   }
   if (k === 'ArrowUp' || k === 'k' || k === 'K') {
     if (focusedIndex > 0) {
-      focusedIndex--;
-      setFocusedIndex(focusedIndex);
+      setFocusedIndex(focusedIndex - 1);
       scrollFocusedIntoView();
     }
     e.preventDefault();
