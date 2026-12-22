@@ -309,13 +309,14 @@ test('graph: label editor stops Escape and ordinary Enter from propagating after
       __state.submittedLabel = currentState.data.nodes[0].label;
     };
   `, h.context);
+  const onblur = graphBlurHandler(h);
   const labelEl = {
     tagName: 'SPAN',
     isContentEditable: true,
     textContent: 'Start',
     blur() {
       blurs += 1;
-      vm.runInContext(`graphSaveNodeLabel('n1', ${JSON.stringify(this.textContent)})`, h.context);
+      onblur.call(this);
       // Simulate focus loss during blur before propagation would reach document.
       h.document.activeElement = { tagName: 'BODY', isContentEditable: false, blur() {} };
     },
@@ -375,3 +376,46 @@ test('graph: label editor stops Escape and ordinary Enter from propagating after
     assert.equal(submittedLabel, nextLabel);
   }
 });
+
+function graphBlurHandler(h) {
+  const markup = vm.runInContext(
+    "renderGraphNodes(); document.getElementById('graph-nodes').innerHTML",
+    h.context,
+  );
+  const match = markup.match(/onblur="([^"]+)"/);
+  assert.ok(match, 'rendered graph label has a blur handler');
+  return vm.runInContext(`(function () { ${match[1]} })`, h.context);
+}
+
+for (const [label, expected] of [
+  ['', 'n1'],
+  ['  \t ', 'n1'],
+  ['  API  ', 'API'],
+  ['API', 'API'],
+]) {
+  test(`graph: blur displays the saved label for ${JSON.stringify(label)}`, () => {
+    const h = createHarness('graph');
+    vm.runInContext(`
+      currentState.data.edges = [{ from: 'n1', to: 'n2', label: 'calls' }];
+      graphState.selectedNodeId = 'n1';
+      renderGraphEdges = () => { __state.edgeDraws = (__state.edgeDraws || 0) + 1; };
+    `, h.context);
+    const onblur = graphBlurHandler(h);
+    const labelEl = { textContent: label, isContentEditable: true };
+    const nextFocus = { tagName: 'BUTTON', isContentEditable: false };
+    h.document.activeElement = nextFocus;
+
+    onblur.call(labelEl);
+
+    assert.equal(vm.runInContext('currentState.data.nodes[0].label', h.context), expected);
+    assert.equal(labelEl.textContent, expected);
+    assert.equal(h.document.activeElement, nextFocus);
+    assert.equal(vm.runInContext('graphState.selectedNodeId', h.context), 'n1');
+    assert.equal(vm.runInContext('JSON.stringify(currentState.data.edges)', h.context),
+      JSON.stringify([{ from: 'n1', to: 'n2', label: 'calls' }]));
+    assert.equal(h.state.edgeDraws, 1);
+    assert.equal(h.state.renderGraphCalls, 0);
+    assert.equal(h.state.confirmed, 0);
+    assert.equal(h.state.canceled, 0);
+  });
+}
