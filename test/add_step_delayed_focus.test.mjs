@@ -81,3 +81,24 @@ test('addStep delayed callback is a no-op if the new step was removed or replace
   assert.deepEqual(replaced.focused, []);
   assert.deepEqual(replaced.selected, []);
 });
+
+test('addStep delayed callback ignores a replacement step created by add -> delete -> add', () => {
+  const { context, timers, focused, selected, getLabel } = loadPlanHarness();
+  context.addStep();
+  const firstStepId = context.currentState.data.steps[1].id;
+  context.deleteStep(1);
+  context.addStep();
+  const replacementStep = context.currentState.data.steps[1];
+  assert.equal(replacementStep.id, firstStepId);
+  assert.equal(vm.runInContext('focusedIndex', context), 1);
+
+  // Original timer fires first: must NOT focus or select the replacement step.
+  timers[0].fn();
+  assert.deepEqual(focused, []);
+  assert.deepEqual(selected, []);
+
+  // Replacement step's own timer should still work normally.
+  timers[1].fn();
+  assert.deepEqual(focused, [1]);
+  assert.deepEqual(selected, [getLabel(1)]);
+});
