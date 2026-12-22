@@ -498,9 +498,9 @@ function graphOnMouseUp() {
 // ===== Label keydown (inside contenteditable) =====
 // Keep Enter from inserting newlines into the label; commit on Enter / Esc.
 function graphLabelKey(e) {
-  if (e.key === 'Enter' && !e.metaKey && !e.ctrlKey) {
+  if (e.key === 'Enter') {
     e.preventDefault();
-    e.stopPropagation();
+    if (!e.metaKey && !e.ctrlKey) e.stopPropagation();
     e.target.blur();
   } else if (e.key === 'Escape') {
     e.preventDefault();

@@ -302,11 +302,20 @@ test('graph: label editor stops Escape and ordinary Enter from propagating after
   const h = createHarness('graph');
   let blurs = 0;
   let editReopens = 0;
+  let submittedLabel = null;
+  vm.runInContext(`
+    handleConfirm = () => {
+      __state.confirmed++;
+      __state.submittedLabel = currentState.data.nodes[0].label;
+    };
+  `, h.context);
   const labelEl = {
     tagName: 'SPAN',
     isContentEditable: true,
+    textContent: 'Start',
     blur() {
       blurs += 1;
+      vm.runInContext(`graphSaveNodeLabel('n1', ${JSON.stringify(this.textContent)})`, h.context);
       // Simulate focus loss during blur before propagation would reach document.
       h.document.activeElement = { tagName: 'BODY', isContentEditable: false, blur() {} };
     },
@@ -350,9 +359,19 @@ test('graph: label editor stops Escape and ordinary Enter from propagating after
   assert.equal(h.state.confirmed, 0);
   assert.equal(editReopens, 0);
 
-  // Explicit Cmd/Ctrl+Enter confirmation still bubbles to the global shortcut.
-  h.document.activeElement = labelEl;
-  const cmdEnter = replayLabelKey('Enter', { ctrlKey: true });
-  assert.equal(cmdEnter.propagationStopped, false);
-  assert.equal(h.state.confirmed, 1);
+  // Explicit Ctrl/Cmd+Enter confirmation commits the edited label before bubbling.
+  for (const mod of [{ ctrlKey: true }, { metaKey: true }]) {
+    const nextLabel = mod.ctrlKey ? 'Revised Ctrl' : 'Revised Cmd';
+    labelEl.textContent = nextLabel;
+    h.document.activeElement = labelEl;
+    const beforeConfirmed = h.state.confirmed;
+    const beforeBlurs = blurs;
+    const confirmEvt = replayLabelKey('Enter', mod);
+    assert.equal(confirmEvt.defaultPrevented, true);
+    assert.equal(confirmEvt.propagationStopped, false);
+    assert.equal(blurs, beforeBlurs + 1);
+    assert.equal(h.state.confirmed, beforeConfirmed + 1);
+    submittedLabel = h.state.submittedLabel;
+    assert.equal(submittedLabel, nextLabel);
+  }
 });
