@@ -119,7 +119,7 @@ function renderGraphNodes() {
            ondblclick="graphEditNodeLabel('${jsId(n.id)}')">
         <span class="graph-node-label"
               contenteditable="${readonly ? 'false' : 'true'}"
-              onblur="graphSaveNodeLabel('${jsId(n.id)}', this.textContent)"
+              onblur="graphSaveNodeLabel('${jsId(n.id)}', this)"
               onkeydown="graphLabelKey(event)">${escHtml(n.label || n.id)}</span>
         <span class="graph-node-type">${escHtml(n.type || 'node')}</span>
       </div>`;
@@ -304,13 +304,15 @@ function graphAddNode() {
   setTimeout(() => graphEditNodeLabel(id), 30);
 }
 
-function graphSaveNodeLabel(id, text) {
+function graphSaveNodeLabel(id, labelEl) {
   const node = currentState.data.nodes.find((n) => n.id === id);
   if (!node) return;
-  const trimmed = (text || '').trim();
+  const trimmed = (labelEl.textContent || '').trim();
   node.label = trimmed || node.id;
+  // Keep the editor in sync without replacing nodes or moving focus.
+  if (labelEl.textContent !== node.label) labelEl.textContent = node.label;
   updateInfo();
-  // Re-render edges only — node DOM already shows the new text.
+  // Re-render edges only — the label is already updated in place.
   renderGraphEdges();
 }
 
