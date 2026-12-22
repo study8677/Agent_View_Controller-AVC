@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(__dirname, '..');
 
-function createHarness(viewName) {
+function createHarness(viewName, realConfirm = false) {
   const docListeners = new Map();
   const bodyClasses = new Set();
   const btnClasses = new Set();
@@ -67,12 +67,13 @@ function createHarness(viewName) {
   const state = {
     canceled: 0,
     confirmed: 0,
+    results: [],
     renderGraphCalls: 0,
   };
 
   const document = {
     activeElement: { tagName: 'BODY', isContentEditable: false, blur() {} },
-    body: { classList: makeClassList(bodyClasses) },
+    body: { classList: makeClassList(bodyClasses), appendChild() {} },
     addEventListener(type, fn) {
       if (!docListeners.has(type)) docListeners.set(type, []);
       docListeners.get(type).push(fn);
@@ -103,7 +104,8 @@ function createHarness(viewName) {
   const sandbox = {
     console,
     document,
-    window: { getSelection: () => ({ removeAllRanges() {}, addRange() {} }) },
+    window: { getSelection: () => ({ removeAllRanges() {}, addRange() {} }),
+      confirmResult: (json) => { state.results.push(JSON.parse(json)); } },
     setTimeout: (fn) => { timers.push(fn); return timers.length; },
     clearTimeout: () => {},
     Math,
@@ -131,7 +133,7 @@ function createHarness(viewName) {
   // Override handleCancel / handleConfirm and supply synthetic inputData/currentState
   vm.runInContext(`
     handleCancel = () => { __state.canceled++; };
-    handleConfirm = () => { __state.confirmed++; };
+    ${realConfirm ? "" : "handleConfirm = () => { __state.confirmed++; };"}
     t = I18N.en;
     inputData = {
       view: ${JSON.stringify(viewName)},
@@ -469,4 +471,74 @@ test('plan: Alt+arrow reorder remains active', () => {
   assert.equal(h.dispatchKey('ArrowDown', { altKey: true }).defaultPrevented, true);
   assert.equal(vm.runInContext('currentState.data.steps[0].id', h.context), 2);
   assert.equal(vm.runInContext('currentState.data.steps[1].id', h.context), 1);
+});
+
+function focusSyntheticEditor(h, index, text, className = 'step-label') {
+  const el = {
+    tagName: 'SPAN',
+    textContent: text,
+    isContentEditable: true,
+    classList: { contains: (name) => name === className },
+    blurCalls: 0,
+    blur() {
+      if (h.document.activeElement !== this) return;
+      this.blurCalls++;
+      h.document.activeElement = { tagName: 'BODY', isContentEditable: false };
+      if (className === 'step-label') {
+        h.context.__editText = this.textContent;
+        vm.runInContext(`onStepEdit(${index}, __editText)`, h.context);
+      }
+    },
+  };
+  h.document.activeElement = el;
+  return el;
+}
+
+for (const [modifier, field, value] of [
+  ['ctrlKey', 'label', 'Updated step'],
+  ['metaKey', 'name', '新しい手順 ✅'],
+]) {
+  test(`plan: ${modifier}+Enter commits focused ${field} once before confirming`, () => {
+    const h = createHarness('plan', true);
+    vm.runInContext(`currentState.data.steps[1] = { id: 2, ${field}: 'old', status: 'pending' }`, h.context);
+    const editor = focusSyntheticEditor(h, 1, value);
+    assert.equal(h.dispatchKey('Enter', { [modifier]: true }).defaultPrevented, true);
+    assert.equal(vm.runInContext(`currentState.data.steps[1].${field}`, h.context), value);
+    assert.equal(editor.blurCalls, 1);
+    // Repeat the shortcut and simulate a later ordinary blur.
+    h.dispatchKey('Enter', { [modifier]: true });
+    editor.blur();
+    assert.equal(h.timers.length, 1);
+    h.timers.shift()();
+    assert.equal(h.state.results.length, 1);
+    assert.equal(h.state.results[0].data.steps[1][field], value);
+    assert.equal(h.state.results[0].data.steps[0].label, 'Step 1');
+    assert.equal(editor.blurCalls, 1);
+    if (field === 'name') assert.equal('label' in h.state.results[0].data.steps[1], false);
+  });
+}
+
+test('plan: ordinary editing and Escape still leave confirmation untouched', () => {
+  const h = createHarness('plan', true);
+  const editor = focusSyntheticEditor(h, 0, 'typing');
+  assert.equal(h.dispatchKey('a').defaultPrevented, false);
+  assert.equal(h.dispatchKey('Enter').defaultPrevented, false);
+  assert.equal(editor.blurCalls, 0);
+  assert.equal(vm.runInContext('currentState.data.steps[0].label', h.context), 'Step 1');
+  assert.equal(h.dispatchKey('Escape').defaultPrevented, true);
+  assert.equal(editor.blurCalls, 1);
+  assert.equal(vm.runInContext('currentState.data.steps[0].label', h.context), 'typing');
+  assert.equal(h.timers.length, 0);
+  assert.equal(h.state.canceled, 0);
+});
+
+test('graph: Ctrl+Enter does not blur a graph editor', () => {
+  const h = createHarness('graph', true);
+  const editor = focusSyntheticEditor(h, 0, 'graph edit', 'graph-label');
+  assert.equal(h.dispatchKey('Enter', { ctrlKey: true }).defaultPrevented, true);
+  assert.equal(editor.blurCalls, 0);
+  assert.equal(h.timers.length, 1);
+  h.timers.shift()();
+  assert.equal(h.state.results.length, 1);
+  assert.equal(h.state.results[0].data.nodes[0].label, 'Start');
 });
