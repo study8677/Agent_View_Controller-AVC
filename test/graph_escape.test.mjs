@@ -297,3 +297,62 @@ test('plan: a delayed delete does nothing when its step is already gone', () => 
   h.timers.shift()();
   assert.deepEqual(stepLabels(h), ['B', 'C']);
 });
+
+test('graph: label editor stops Escape and ordinary Enter from propagating after blur', () => {
+  const h = createHarness('graph');
+  let blurs = 0;
+  let editReopens = 0;
+  const labelEl = {
+    tagName: 'SPAN',
+    isContentEditable: true,
+    blur() {
+      blurs += 1;
+      // Simulate focus loss during blur before propagation would reach document.
+      h.document.activeElement = { tagName: 'BODY', isContentEditable: false, blur() {} };
+    },
+  };
+  h.document.activeElement = labelEl;
+  vm.runInContext('graphStartEdge();', h.context);
+
+  function replayLabelKey(key, extra = {}) {
+    let defaultPrevented = false;
+    let propagationStopped = false;
+    const evt = {
+      key,
+      metaKey: false,
+      ctrlKey: false,
+      altKey: false,
+      shiftKey: false,
+      target: labelEl,
+      ...extra,
+      preventDefault() { defaultPrevented = true; },
+      stopPropagation() { propagationStopped = true; },
+    };
+    vm.runInContext('graphLabelKey', h.context)(evt);
+    if (!propagationStopped) {
+      h.dispatchKey(key, extra);
+    }
+    return { defaultPrevented, propagationStopped };
+  }
+
+  const esc = replayLabelKey('Escape');
+  assert.equal(esc.defaultPrevented, true);
+  assert.equal(esc.propagationStopped, true);
+  assert.equal(blurs, 1);
+  assert.equal(h.state.canceled, 0);
+  assert.equal(vm.runInContext('graphState.drawingEdge', h.context), true);
+
+  h.document.activeElement = labelEl;
+  const enter = replayLabelKey('Enter');
+  assert.equal(enter.defaultPrevented, true);
+  assert.equal(enter.propagationStopped, true);
+  assert.equal(blurs, 2);
+  assert.equal(h.state.confirmed, 0);
+  assert.equal(editReopens, 0);
+
+  // Explicit Cmd/Ctrl+Enter confirmation still bubbles to the global shortcut.
+  h.document.activeElement = labelEl;
+  const cmdEnter = replayLabelKey('Enter', { ctrlKey: true });
+  assert.equal(cmdEnter.propagationStopped, false);
+  assert.equal(h.state.confirmed, 1);
+});
