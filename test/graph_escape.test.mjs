@@ -419,3 +419,54 @@ for (const [label, expected] of [
     assert.equal(h.state.canceled, 0);
   });
 }
+
+for (const view of ['plan', 'graph']) {
+  for (const [modifier, flags] of [['Ctrl', { ctrlKey: true }], ['Cmd', { metaKey: true }]]) {
+    test(`${view}: ${modifier}+A leaves the view unchanged and allows native selection`, () => {
+      const h = createHarness(view);
+      vm.runInContext('renderPlanView = () => {};', h.context);
+      const before = vm.runInContext('JSON.stringify(currentState)', h.context);
+      for (const key of ['a', 'A']) {
+        const event = h.dispatchKey(key, flags);
+        assert.equal(event.defaultPrevented, false);
+        assert.equal(vm.runInContext('JSON.stringify(currentState)', h.context), before);
+        assert.equal(h.timers.length, 0);
+        assert.equal(h.state.confirmed, 0);
+        assert.equal(h.state.canceled, 0);
+      }
+    });
+  }
+
+  test(`${view}: plain A/a adds items but typing and confirmation keep their behavior`, () => {
+    const h = createHarness(view);
+    vm.runInContext('renderPlanView = () => {};', h.context);
+    const itemCount = () => vm.runInContext(
+      view === 'plan' ? 'currentState.data.steps.length' : 'currentState.data.nodes.length',
+      h.context,
+    );
+    const before = itemCount();
+    assert.equal(h.dispatchKey('a').defaultPrevented, true);
+    assert.equal(h.dispatchKey('A', { shiftKey: true }).defaultPrevented, true);
+    assert.equal(itemCount(), before + 2);
+
+    h.document.activeElement = { tagName: 'INPUT', isContentEditable: false };
+    assert.equal(h.dispatchKey('a').defaultPrevented, false);
+    assert.equal(h.dispatchKey('a', { ctrlKey: true }).defaultPrevented, false);
+    assert.equal(h.dispatchKey('a', { metaKey: true }).defaultPrevented, false);
+    assert.equal(itemCount(), before + 2);
+    assert.equal(h.state.confirmed, 0);
+
+    assert.equal(h.dispatchKey('Enter', { ctrlKey: true }).defaultPrevented, true);
+    assert.equal(h.dispatchKey('Enter', { metaKey: true }).defaultPrevented, true);
+    assert.equal(h.state.confirmed, 2);
+    assert.equal(itemCount(), before + 2);
+  });
+}
+
+test('plan: Alt+arrow reorder remains active', () => {
+  const h = createHarness('plan');
+  vm.runInContext('renderPlanView = () => {}; focusedIndex = 0;', h.context);
+  assert.equal(h.dispatchKey('ArrowDown', { altKey: true }).defaultPrevented, true);
+  assert.equal(vm.runInContext('currentState.data.steps[0].id', h.context), 2);
+  assert.equal(vm.runInContext('currentState.data.steps[1].id', h.context), 1);
+});

@@ -321,6 +321,9 @@ function installKeyboardShortcuts() {
     // While the user is typing into a field we never intercept further.
     if (editing) return;
 
+    // Leave native Select All to the browser, not the views' A shortcut.
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'a') return;
+
     // Let focused native buttons handle plain Enter and Space themselves
     // (avoiding plan shortcuts or the global Enter→confirm fallback firing
     // instead of the focused Cancel/Confirm button).
