@@ -314,6 +314,13 @@ function installKeyboardShortcuts() {
     // Cmd/Ctrl+Enter always confirms — wins over any per-view handler.
     if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
       e.preventDefault();
+      // Plan labels commit on blur. Finish the active edit before confirming,
+      // without relying on the confirmation overlay to move focus.
+      const activeEl = document.activeElement;
+      if (!confirming && inputData?.view === 'plan' && activeEl?.isContentEditable
+          && activeEl.classList?.contains('step-label')) {
+        activeEl.blur();
+      }
       handleConfirm();
       return;
     }
