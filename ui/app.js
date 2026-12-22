@@ -321,6 +321,18 @@ function installKeyboardShortcuts() {
     // While the user is typing into a field we never intercept further.
     if (editing) return;
 
+    // Let focused native buttons handle plain Enter and Space themselves
+    // (avoiding plan shortcuts or the global Enter→confirm fallback firing
+    // instead of the focused Cancel/Confirm button).
+    const activeEl = document.activeElement;
+    if (
+      activeEl
+      && (activeEl.tagName === 'BUTTON' || activeEl.closest?.('button'))
+      && (e.key === 'Enter' || e.key === ' ' || e.key === 'Spacebar')
+    ) {
+      return;
+    }
+
     // Let the active view consume the key first (e.g. plan view's j/k/Space
     // or graph view's Tab/A/Del). The view returns true if it handled the
     // event; we then bail out so the global Enter→confirm fallback below
