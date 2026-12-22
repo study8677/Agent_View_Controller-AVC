@@ -105,10 +105,16 @@ function deleteStep(index) {
 function addStep() {
   const steps = currentState.data.steps;
   const newId = steps.length > 0 ? Math.max(...steps.map(s => s.id || 0)) + 1 : 1;
-  steps.push({ id: newId, label: t.newStep, status: 'pending' });
-  focusedIndex = steps.length - 1;
+  const newStep = { id: newId, label: t.newStep, status: 'pending' };
+  steps.push(newStep);
+  const expectedIndex = steps.length - 1;
+  focusedIndex = expectedIndex;
   renderPlanView();
-  setTimeout(() => editFocusedStep(true), 50);
+  setTimeout(() => {
+    const currentSteps = currentState.data?.steps || [];
+    if (focusedIndex !== expectedIndex || currentSteps[focusedIndex] !== newStep) return;
+    editFocusedStep(true);
+  }, 50);
 }
 
 // ===== Keyboard helpers =====
