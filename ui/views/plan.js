@@ -106,9 +106,15 @@ function addStep() {
   const steps = currentState.data.steps;
   const newId = steps.length > 0 ? Math.max(...steps.map(s => s.id || 0)) + 1 : 1;
   steps.push({ id: newId, label: t.newStep, status: 'pending' });
-  focusedIndex = steps.length - 1;
+  const expectedIndex = steps.length - 1;
+  focusedIndex = expectedIndex;
   renderPlanView();
-  setTimeout(() => editFocusedStep(true), 50);
+  setTimeout(() => {
+    const currentSteps = currentState.data?.steps || [];
+    const target = currentSteps[focusedIndex];
+    if (!target || target.id !== newId || focusedIndex !== expectedIndex) return;
+    editFocusedStep(true);
+  }, 50);
 }
 
 // ===== Keyboard helpers =====
