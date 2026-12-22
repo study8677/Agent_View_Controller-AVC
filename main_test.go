@@ -89,6 +89,52 @@ func TestDecide_RenderAboveThreshold(t *testing.T) {
 	}
 }
 
+func TestDecide_ExactTokenBoundary(t *testing.T) {
+	cases := []struct {
+		name            string
+		raw             string
+		noThreshold     bool
+		wantPassThrough bool
+	}{
+		{
+			name:            "below threshold (2999)",
+			raw:             `{"view":"plan","title":"boundary","token_count":2999,"data":{}}`,
+			noThreshold:     false,
+			wantPassThrough: true,
+		},
+		{
+			name:            "equal to threshold (3000)",
+			raw:             `{"view":"plan","title":"boundary","token_count":3000,"data":{}}`,
+			noThreshold:     false,
+			wantPassThrough: true,
+		},
+		{
+			name:            "above threshold (3001)",
+			raw:             `{"view":"plan","title":"boundary","token_count":3001,"data":{}}`,
+			noThreshold:     false,
+			wantPassThrough: false,
+		},
+		{
+			name:            "equal to threshold (3000) with no-threshold",
+			raw:             `{"view":"plan","title":"boundary","token_count":3000,"data":{}}`,
+			noThreshold:     true,
+			wantPassThrough: false,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			dec, err := decide([]byte(tc.raw), 3000, tc.noThreshold)
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if dec.PassThrough != tc.wantPassThrough {
+				t.Errorf("decide(%s, noThreshold=%v): PassThrough=%v, want %v",
+					tc.name, tc.noThreshold, dec.PassThrough, tc.wantPassThrough)
+			}
+		})
+	}
+}
+
 func TestDecide_NoThresholdForcesRender(t *testing.T) {
 	// Small JSON, but --no-threshold should force the render path
 	raw := []byte(`{"view":"plan","token_count":50,"data":{}}`)
