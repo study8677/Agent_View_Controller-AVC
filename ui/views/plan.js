@@ -207,12 +207,21 @@ function handlePlanKey(e) {
   if (k === 'Delete' || k === 'Backspace') {
     if (focusedIndex >= 0) {
       e.preventDefault();
-      const el = document.querySelector(`.step-item[data-index="${focusedIndex}"]`);
+      const index = focusedIndex;
+      const target = steps[index];
+      const el = document.querySelector(`.step-item[data-index="${index}"]`);
       if (el) {
         el.classList.add('removing');
-        setTimeout(() => deleteStep(focusedIndex), 160);
+        setTimeout(() => {
+          // Focus or order may have changed during the animation: remove the
+          // original step wherever it is now, and do nothing if it is gone.
+          const at = (currentState.data?.steps || []).indexOf(target);
+          if (at === -1) return;
+          if (at < focusedIndex) focusedIndex--;
+          deleteStep(at);
+        }, 160);
       } else {
-        deleteStep(focusedIndex);
+        deleteStep(index);
       }
       return true;
     }
