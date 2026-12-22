@@ -297,3 +297,81 @@ test('plan: a delayed delete does nothing when its step is already gone', () => 
   h.timers.shift()();
   assert.deepEqual(stepLabels(h), ['B', 'C']);
 });
+
+test('graph: label editor stops Escape and ordinary Enter from propagating after blur', () => {
+  const h = createHarness('graph');
+  let blurs = 0;
+  let editReopens = 0;
+  let submittedLabel = null;
+  vm.runInContext(`
+    handleConfirm = () => {
+      __state.confirmed++;
+      __state.submittedLabel = currentState.data.nodes[0].label;
+    };
+  `, h.context);
+  const labelEl = {
+    tagName: 'SPAN',
+    isContentEditable: true,
+    textContent: 'Start',
+    blur() {
+      blurs += 1;
+      vm.runInContext(`graphSaveNodeLabel('n1', ${JSON.stringify(this.textContent)})`, h.context);
+      // Simulate focus loss during blur before propagation would reach document.
+      h.document.activeElement = { tagName: 'BODY', isContentEditable: false, blur() {} };
+    },
+  };
+  h.document.activeElement = labelEl;
+  vm.runInContext('graphStartEdge();', h.context);
+
+  function replayLabelKey(key, extra = {}) {
+    let defaultPrevented = false;
+    let propagationStopped = false;
+    const evt = {
+      key,
+      metaKey: false,
+      ctrlKey: false,
+      altKey: false,
+      shiftKey: false,
+      target: labelEl,
+      ...extra,
+      preventDefault() { defaultPrevented = true; },
+      stopPropagation() { propagationStopped = true; },
+    };
+    vm.runInContext('graphLabelKey', h.context)(evt);
+    if (!propagationStopped) {
+      h.dispatchKey(key, extra);
+    }
+    return { defaultPrevented, propagationStopped };
+  }
+
+  const esc = replayLabelKey('Escape');
+  assert.equal(esc.defaultPrevented, true);
+  assert.equal(esc.propagationStopped, true);
+  assert.equal(blurs, 1);
+  assert.equal(h.state.canceled, 0);
+  assert.equal(vm.runInContext('graphState.drawingEdge', h.context), true);
+
+  h.document.activeElement = labelEl;
+  const enter = replayLabelKey('Enter');
+  assert.equal(enter.defaultPrevented, true);
+  assert.equal(enter.propagationStopped, true);
+  assert.equal(blurs, 2);
+  assert.equal(h.state.confirmed, 0);
+  assert.equal(editReopens, 0);
+
+  // Explicit Ctrl/Cmd+Enter confirmation commits the edited label before bubbling.
+  for (const mod of [{ ctrlKey: true }, { metaKey: true }]) {
+    const nextLabel = mod.ctrlKey ? 'Revised Ctrl' : 'Revised Cmd';
+    labelEl.textContent = nextLabel;
+    h.document.activeElement = labelEl;
+    const beforeConfirmed = h.state.confirmed;
+    const beforeBlurs = blurs;
+    const confirmEvt = replayLabelKey('Enter', mod);
+    assert.equal(confirmEvt.defaultPrevented, true);
+    assert.equal(confirmEvt.propagationStopped, false);
+    assert.equal(blurs, beforeBlurs + 1);
+    assert.equal(h.state.confirmed, beforeConfirmed + 1);
+    submittedLabel = h.state.submittedLabel;
+    assert.equal(submittedLabel, nextLabel);
+  }
+});

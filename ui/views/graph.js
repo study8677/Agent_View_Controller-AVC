@@ -500,9 +500,11 @@ function graphOnMouseUp() {
 function graphLabelKey(e) {
   if (e.key === 'Enter') {
     e.preventDefault();
+    if (!e.metaKey && !e.ctrlKey) e.stopPropagation();
     e.target.blur();
   } else if (e.key === 'Escape') {
     e.preventDefault();
+    e.stopPropagation();
     e.target.blur();
   }
 }
