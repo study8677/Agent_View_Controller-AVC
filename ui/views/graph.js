@@ -191,13 +191,15 @@ function renderGraphEdges() {
     svg.appendChild(hit);
 
     if (e.label) {
-      const key = [e.from, e.to].sort().join('|');
+      const pair = [e.from, e.to].sort();
+      const key = pair.join('|');
       const total = pairTotal.get(key) || 1;
       const ord = pairOrdinal.get(key) || 0;
       pairOrdinal.set(key, ord + 1);
       // Perpendicular offset: ±8px per extra parallel edge, centered.
       const offset = total > 1 ? (ord - (total - 1) / 2) * 14 : 0;
-      const [lx, ly] = midpointWithPerp(x1, y1, x2, y2, offset);
+      // Use one perpendicular orientation for both directions of a pair.
+      const [lx, ly] = midpointWithPerp(x1, y1, x2, y2, e.from === pair[0] ? offset : -offset);
 
       const text = document.createElementNS(NS, 'text');
       text.setAttribute('x', lx);
