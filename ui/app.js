@@ -331,14 +331,14 @@ function installKeyboardShortcuts() {
     // Leave native Select All to the browser, not the views' A shortcut.
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'a') return;
 
-    // Let focused native buttons handle plain Enter and Space themselves
-    // (avoiding plan shortcuts or the global Enter→confirm fallback firing
-    // instead of the focused Cancel/Confirm button).
+    // Let focused native buttons handle Enter, Space, and Tab themselves
+    // (avoiding plan shortcuts, graph Tab cycling, or the global Enter→confirm
+    // fallback firing instead of the focused button or native focus order).
     const activeEl = document.activeElement;
     if (
       activeEl
       && (activeEl.tagName === 'BUTTON' || activeEl.closest?.('button'))
-      && (e.key === 'Enter' || e.key === ' ' || e.key === 'Spacebar')
+      && (e.key === 'Enter' || e.key === ' ' || e.key === 'Spacebar' || e.key === 'Tab')
     ) {
       return;
     }

@@ -196,3 +196,65 @@ test('plan shortcuts still work when focus is not on a native button', () => {
   assert.equal(h.state.edited, 1);
   assert.equal(h.state.confirmed, 0);
 });
+
+for (const [label, nodes] of [
+  ['populated graph', [{ id: 'a', label: 'A', x: 10, y: 10 }, { id: 'b', label: 'B', x: 120, y: 10 }]],
+  ['empty graph', []],
+]) {
+  test(`graph toolbar and action buttons preserve native Tab and Shift+Tab on ${label}`, () => {
+    const h = createHarness([]);
+    vm.runInContext(`
+      inputData = { view: 'graph', editable: true, data: { nodes: ${JSON.stringify(nodes)}, edges: [] } };
+      currentState = JSON.parse(JSON.stringify(inputData));
+      graphState.selectedNodeId = ${nodes.length ? JSON.stringify(nodes[0].id) : 'null'};
+      graphState.selectedEdge = null;
+      renderGraphContent = () => {};
+    `, h.context);
+
+    const addNodeBtn = {
+      id: 'btn-add-node',
+      tagName: 'BUTTON',
+      isContentEditable: false,
+      closest(sel) { return sel === 'button' ? this : null; },
+      click() {},
+    };
+    const addEdgeBtn = {
+      id: 'btn-add-edge',
+      tagName: 'BUTTON',
+      isContentEditable: false,
+      closest(sel) { return sel === 'button' ? this : null; },
+      click() {},
+    };
+    const iconChild = {
+      tagName: 'SPAN',
+      isContentEditable: false,
+      closest(sel) { return sel === 'button' ? addEdgeBtn : null; },
+    };
+
+    const initialSelection = vm.runInContext('graphState.selectedNodeId', h.context);
+    for (const el of [addNodeBtn, addEdgeBtn, iconChild, h.cancelBtn, h.confirmBtn]) {
+      assert.equal(h.pressOnElement(el, 'Tab').defaultPrevented, false);
+      assert.equal(vm.runInContext('graphState.selectedNodeId', h.context), initialSelection);
+      assert.equal(h.pressOnElement(el, 'Tab', { shiftKey: true }).defaultPrevented, false);
+      assert.equal(vm.runInContext('graphState.selectedNodeId', h.context), initialSelection);
+    }
+
+    // Outside native buttons, Tab and Shift+Tab still cycle graph nodes when present.
+    const body = { tagName: 'BODY', isContentEditable: false, closest: () => null, blur() {} };
+    if (nodes.length === 2) {
+      assert.equal(h.pressOnElement(body, 'Tab').defaultPrevented, true);
+      assert.equal(vm.runInContext('graphState.selectedNodeId', h.context), 'b');
+      assert.equal(h.pressOnElement(body, 'Tab', { shiftKey: true }).defaultPrevented, true);
+      assert.equal(vm.runInContext('graphState.selectedNodeId', h.context), 'a');
+    } else {
+      assert.equal(h.pressOnElement(body, 'Tab').defaultPrevented, false);
+      assert.equal(vm.runInContext('graphState.selectedNodeId', h.context), null);
+    }
+
+    // Enter and Space on Cancel/Confirm still activate natively.
+    assert.equal(h.pressOnElement(h.cancelBtn, 'Enter').defaultPrevented, false);
+    assert.equal(h.pressOnElement(h.confirmBtn, ' ').defaultPrevented, false);
+    assert.equal(h.state.canceled, 1);
+    assert.equal(h.state.confirmed, 1);
+  });
+}
