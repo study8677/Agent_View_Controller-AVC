@@ -255,15 +255,57 @@ function ensureNodePositions(nodes) {
   const missing = nodes.filter((n) => n.x == null || n.y == null);
   if (missing.length === 0) return;
 
+  const positioned = nodes.filter((n) => n.x != null && n.y != null);
   const cx = GRAPH_WORLD.width / 2;
   const cy = GRAPH_WORLD.height / 2;
   const radius = Math.min(360, 140 + missing.length * 18);
 
   missing.forEach((n, i) => {
     const angle = (i / missing.length) * Math.PI * 2 - Math.PI / 2;
-    n.x = cx + Math.cos(angle) * radius;
-    n.y = cy + Math.sin(angle) * radius;
+    const x = cx + Math.cos(angle) * radius;
+    const y = cy + Math.sin(angle) * radius;
+    const position = findInitialPosition(positioned, x, y);
+    n.x = position.x;
+    n.y = position.y;
+    positioned.push(n);
   });
+}
+
+// Keep the circular position if it fits. Otherwise, try positions alongside
+// occupied rectangles and the world edges. Those boundaries include a free
+// position whenever another node can fit amongst the current fixed positions.
+function findInitialPosition(positioned, preferredX, preferredY) {
+  const { width, height } = GRAPH_NODE;
+  const fits = (x, y) => positioned.every((n) =>
+    Math.abs(n.x - x) >= width || Math.abs(n.y - y) >= height
+  );
+  if (fits(preferredX, preferredY)) return { x: preferredX, y: preferredY };
+
+  const minX = width / 2;
+  const maxX = GRAPH_WORLD.width - minX;
+  const ys = new Set([height / 2, GRAPH_WORLD.height - height / 2, preferredY]);
+  for (const n of positioned) {
+    ys.add(n.y - height);
+    ys.add(n.y + height);
+  }
+  const rows = [...ys]
+    .filter((y) => y >= height / 2 && y <= GRAPH_WORLD.height - height / 2)
+    .sort((a, b) => Math.abs(a - preferredY) - Math.abs(b - preferredY) || a - b);
+
+  const byX = [...positioned].sort((a, b) => a.x - b.x);
+  for (const y of rows) {
+    // Only nodes whose vertical spans intersect this row block its x positions.
+    // Sweep their horizontal intervals instead of testing a cartesian grid.
+    let x = minX;
+    for (const n of byX) {
+      if (Math.abs(n.y - y) >= height) continue;
+      if (x <= n.x - width) break;
+      if (x < n.x + width) x = n.x + width;
+    }
+    if (x <= maxX && fits(x, y)) return { x, y };
+  }
+  // The canvas is full; preserve the previous circular fallback.
+  return { x: preferredX, y: preferredY };
 }
 
 // Find a roughly-empty spot near the canvas center for a new node. Spirals
