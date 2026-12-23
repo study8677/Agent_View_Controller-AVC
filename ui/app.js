@@ -255,6 +255,15 @@ let confirming = false; // guard against double-confirm via keyboard spam
 
 function handleConfirm() {
   if (confirming) return;
+  if (inputData?.view === 'plan') {
+    const active = document.activeElement;
+    if (active && active.isContentEditable && typeof active.blur === 'function') {
+      active.blur();
+    }
+    if (typeof normalizePlanSteps === 'function') {
+      normalizePlanSteps();
+    }
+  }
   confirming = true;
 
   const overlay = document.createElement('div');

@@ -15,6 +15,35 @@
 let dragSrcIndex = null;
 let focusedIndex = 0; // which step is currently keyboard-focused
 
+function stepFallbackLabel(index) {
+  return 'Step ' + (index + 1);
+}
+
+function resolveStepText(text, index) {
+  const trimmed = typeof text === 'string' ? text.trim() : '';
+  return trimmed || stepFallbackLabel(index);
+}
+
+function getStepDisplayLabel(step, index) {
+  const raw = step.label !== undefined ? step.label : step.name;
+  return resolveStepText(raw, index);
+}
+
+function setStepLabel(step, index, text) {
+  const value = resolveStepText(text, index);
+  if (step.label !== undefined) step.label = value;
+  else step.name = value;
+  return value;
+}
+
+function normalizePlanSteps() {
+  const steps = currentState.data?.steps || [];
+  steps.forEach((step, i) => {
+    const raw = step.label !== undefined ? step.label : step.name;
+    setStepLabel(step, i, raw);
+  });
+}
+
 function renderPlanView() {
   const steps = currentState.data?.steps || [];
   const container = document.getElementById('content');
@@ -43,7 +72,7 @@ function renderPlanView() {
         <div class="step-content">
           <span class="step-label" contenteditable="${currentState.editable !== false}"
                 onfocus="setFocusedIndex(${i})"
-                onblur="onStepEdit(${i}, this.textContent)">${escHtml(step.label || step.name || ('Step ' + (i+1)))}</span>
+                onblur="onStepEdit(${i}, this.textContent)">${escHtml(getStepDisplayLabel(step, i))}</span>
         </div>
         <span class="step-status ${statusCls}">${statusCls}</span>
         <div class="step-actions">
@@ -78,8 +107,9 @@ function setFocusedIndex(i) {
 function onStepEdit(index, text) {
   const steps = currentState.data.steps;
   if (steps[index]) {
-    if (steps[index].label !== undefined) steps[index].label = text;
-    else steps[index].name = text;
+    const value = setStepLabel(steps[index], index, text);
+    const el = document.querySelector(`.step-item[data-index="${index}"] .step-label`);
+    if (el && el.textContent !== value) el.textContent = value;
   }
   updateInfo();
 }
