@@ -542,3 +542,64 @@ test('graph: Ctrl+Enter does not blur a graph editor', () => {
   assert.equal(h.state.results.length, 1);
   assert.equal(h.state.results[0].data.nodes[0].label, 'Start');
 });
+
+test('graph: label editor and global shortcuts ignore IME composition events', () => {
+  const h = createHarness('graph');
+  let blurs = 0;
+  const labelEl = {
+    tagName: 'SPAN',
+    isContentEditable: true,
+    textContent: 'Start',
+    blur() {
+      blurs += 1;
+    },
+  };
+  h.document.activeElement = labelEl;
+
+  function replay(key, extra = {}) {
+    let defaultPrevented = false;
+    let propagationStopped = false;
+    const evt = {
+      key,
+      metaKey: false,
+      ctrlKey: false,
+      altKey: false,
+      shiftKey: false,
+      target: labelEl,
+      ...extra,
+      preventDefault() { defaultPrevented = true; },
+      stopPropagation() { propagationStopped = true; },
+    };
+    vm.runInContext('graphLabelKey', h.context)(evt);
+    if (!propagationStopped) {
+      const docEvt = h.dispatchKey(key, extra);
+      defaultPrevented = defaultPrevented || docEvt.defaultPrevented;
+    }
+    return { defaultPrevented, propagationStopped };
+  }
+
+  for (const [key, extra] of [
+    ['Enter', { isComposing: true }],
+    ['Enter', { keyCode: 229 }],
+    ['Escape', { isComposing: true }],
+    ['Enter', { ctrlKey: true, isComposing: true }],
+    ['Escape', { keyCode: 229 }],
+  ]) {
+    const res = replay(key, extra);
+    assert.equal(res.defaultPrevented, false);
+    assert.equal(blurs, 0);
+    assert.equal(h.state.confirmed, 0);
+    assert.equal(h.state.canceled, 0);
+  }
+
+  // After composition ends, ordinary Enter blurs without confirming, and Ctrl+Enter confirms.
+  const committed = replay('Enter', { isComposing: false });
+  assert.equal(committed.defaultPrevented, true);
+  assert.equal(blurs, 1);
+  assert.equal(h.state.confirmed, 0);
+
+  const confirmed = replay('Enter', { ctrlKey: true, isComposing: false });
+  assert.equal(confirmed.defaultPrevented, true);
+  assert.equal(blurs, 2);
+  assert.equal(h.state.confirmed, 1);
+});

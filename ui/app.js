@@ -296,6 +296,7 @@ function isUserEditing() {
 
 function installKeyboardShortcuts() {
   document.addEventListener('keydown', (e) => {
+    if (e?.isComposing || e?.keyCode === 229) return;
     const editing = isUserEditing();
 
     if (e.key === 'Escape') {

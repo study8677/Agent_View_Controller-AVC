@@ -500,6 +500,7 @@ function graphOnMouseUp() {
 // ===== Label keydown (inside contenteditable) =====
 // Keep Enter from inserting newlines into the label; commit on Enter / Esc.
 function graphLabelKey(e) {
+  if (e?.isComposing || e?.keyCode === 229) return;
   if (e.key === 'Enter') {
     e.preventDefault();
     if (!e.metaKey && !e.ctrlKey) e.stopPropagation();
