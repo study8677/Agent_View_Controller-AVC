@@ -103,12 +103,12 @@ test('keyboard input during the success animation cannot change the accepted pla
 
   // Input during the animation still runs (view shortcuts are not blocked),
   // so currentState really does change — proving the freeze is what protects
-  // the result, not input suppression.
+  // the result, not input suppression. The added step stays in live state
+  // until the animation timer fires; undoing it with Delete would make the
+  // test pass even on unpatched main (PR review).
   h.dispatchKey('a'); // addStep
   assert.equal(vm.runInContext('currentState.data.steps.length', h.context), 3,
     'animation-period input mutated currentState as before');
-  h.dispatchKey('Delete'); // deleteStep
-  assert.equal(vm.runInContext('currentState.data.steps.length', h.context), 2);
 
   h.timers[0].fn(); // animation ends, result is sent
   assert.equal(h.state.results.length, 1, 'exactly one result is sent back');
