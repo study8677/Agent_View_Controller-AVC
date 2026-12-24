@@ -110,16 +110,19 @@ function renderGraphNodes() {
     const typeCls = GRAPH_KNOWN_TYPES.has(n.type) ? n.type : 'default';
     const selectedCls = n.id === graphState.selectedNodeId ? ' selected' : '';
     const pendingCls = n.id === graphState.pendingEdgeStart ? ' pending-edge' : '';
+    // Label edits must distinguish numeric IDs (including 0) from their string twins.
+    const labelId = typeof n.id === 'number' ? n.id : `'${jsId(n.id)}'`;
     html += `
       <div class="graph-node type-${typeCls}${selectedCls}${pendingCls}"
            data-node-id="${escHtml(n.id)}"
+           data-node-id-type="${typeof n.id}"
            style="left:${n.x - half}px;top:${n.y - halfH}px;
                   width:${GRAPH_NODE.width}px;height:${GRAPH_NODE.height}px;"
            onmousedown="graphNodeMouseDown(event, '${jsId(n.id)}')"
-           ondblclick="graphEditNodeLabel('${jsId(n.id)}')">
+           ondblclick="graphEditNodeLabel(${labelId})">
         <span class="graph-node-label"
               contenteditable="${readonly ? 'false' : 'true'}"
-              onblur="graphSaveNodeLabel('${jsId(n.id)}', this)"
+              onblur="graphSaveNodeLabel(${labelId}, this)"
               onkeydown="graphLabelKey(event)">${escHtml(n.label || n.id)}</span>
         <span class="graph-node-type">${escHtml(n.type || 'node')}</span>
       </div>`;
@@ -359,7 +362,9 @@ function graphSaveNodeLabel(id, labelEl) {
 }
 
 function graphEditNodeLabel(id) {
-  const el = document.querySelector(`.graph-node[data-node-id="${cssId(id)}"] .graph-node-label`);
+  const el = document.querySelector(
+    `.graph-node[data-node-id="${cssId(id)}"][data-node-id-type="${typeof id}"] .graph-node-label`,
+  );
   if (!el) return;
   el.focus();
   selectAll(el);
