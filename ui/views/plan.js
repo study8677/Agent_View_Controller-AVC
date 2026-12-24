@@ -102,9 +102,32 @@ function deleteStep(index) {
   renderPlanView();
 }
 
+// Generate a fresh ID for a step added by the UI.
+// - Plans whose IDs are all numeric (or missing) keep the historic max+1
+//   sequence.
+// - Plans carrying string or mixed-type IDs get a distinct "step-<n>"
+//   string ID instead. Math.max would turn a non-numeric ID into NaN,
+//   which JSON.stringify serializes as null on confirmation (#47).
+// Missing IDs count as 0, matching the previous `s.id || 0` behavior.
+function nextStepId(steps) {
+  const ids = steps.map(s => (s.id === undefined || s.id === null) ? 0 : s.id);
+  const nonNumeric = ids.some(id => typeof id !== 'number' || !Number.isFinite(id));
+  if (!nonNumeric) {
+    return (steps.length > 0 ? Math.max(...ids) : 0) + 1;
+  }
+  const taken = new Set();
+  for (const id of ids) {
+    taken.add(id);
+    taken.add(String(id));
+  }
+  let n = 1;
+  while (taken.has('step-' + n)) n++;
+  return 'step-' + n;
+}
+
 function addStep() {
   const steps = currentState.data.steps;
-  const newId = steps.length > 0 ? Math.max(...steps.map(s => s.id || 0)) + 1 : 1;
+  const newId = nextStepId(steps);
   const newStep = { id: newId, label: t.newStep, status: 'pending' };
   steps.push(newStep);
   const expectedIndex = steps.length - 1;
