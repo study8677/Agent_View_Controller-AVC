@@ -346,7 +346,11 @@ function graphAddNode() {
   setTimeout(() => graphEditNodeLabel(id), 30);
 }
 
-function graphSaveNodeLabel(id, labelEl) {
+function graphSaveNodeLabel(rawId, labelEl) {
+  // Inline blur handlers pass the id as a string (jsId stringifies it), so a
+  // numeric node id fails the strict-equality find below and the label edit
+  // is dropped on confirmation (#45). Resolve the node's original id first.
+  const id = coerceNodeId(rawId);
   const node = currentState.data.nodes.find((n) => n.id === id);
   if (!node) return;
   const trimmed = (labelEl.textContent || '').trim();
@@ -471,7 +475,11 @@ function updateGraphModeHint() {
 
 // ===== Drag =====
 
-function graphNodeMouseDown(event, nodeId) {
+function graphNodeMouseDown(event, rawNodeId) {
+  // Same stringified-id problem as graphSaveNodeLabel: inline mousedown
+  // handlers pass the id as a string, which then breaks selection, drag
+  // lookups and stored edge references for numeric ids (#45).
+  const nodeId = coerceNodeId(rawNodeId);
   if (event.button !== 0) return;
 
   // Edit mode: clicking on the editable label should NOT trigger a drag.
@@ -614,6 +622,24 @@ function handleGraphKey(e) {
 }
 
 // ===== Helpers =====
+
+// Inline HTML attribute handlers (onblur, onmousedown, ...) receive node ids
+// as strings because jsId() stringifies them for embedding in markup. Resolve
+// such a raw id back to the node's ORIGINAL id value so strict-equality
+// lookups and stored references (edge from/to, selection, drag) keep the
+// input's id types — numeric ids stay numbers (#45).
+// Exact matches win over same-spelling coercion; unknown ids pass through
+// unchanged so callers bail out exactly as before.
+function coerceNodeId(rawId) {
+  const nodes = currentState.data?.nodes || [];
+  for (const n of nodes) {
+    if (n.id === rawId) return n.id;
+  }
+  for (const n of nodes) {
+    if (String(n.id) === String(rawId)) return n.id;
+  }
+  return rawId;
+}
 
 // Generate a unique node id like "node-7".
 function freshNodeId(nodes) {
