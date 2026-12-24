@@ -379,14 +379,43 @@ test('graph: label editor stops Escape and ordinary Enter from propagating after
   }
 });
 
-function graphBlurHandler(h) {
+function graphBlurHandler(h, index = 0) {
   const markup = vm.runInContext(
     "renderGraphNodes(); document.getElementById('graph-nodes').innerHTML",
     h.context,
   );
-  const match = markup.match(/onblur="([^"]+)"/);
+  const match = [...markup.matchAll(/onblur="([^"]+)"/g)][index];
   assert.ok(match, 'rendered graph label has a blur handler');
   return vm.runInContext(`(function () { ${match[1]} })`, h.context);
+}
+
+for (const [id, neighbor, text, expected] of [
+  [7, 'other', 'After', 'After'],
+  [7, '7', '  Numeric  ', 'Numeric'],
+  ['7', 7, '  String  ', 'String'],
+  [0, '0', 'Zero', 'Zero'],
+  [0, '0', '   ', 0],
+  ['0', 0, '   ', '0'],
+]) {
+  test(`graph: confirm label ${JSON.stringify(text)} for ID ${JSON.stringify(id)}`, () => {
+    const h = createHarness('graph', true);
+    const nodes = [{ id: neighbor, label: 'Keep' }, { id, label: 'Before' }];
+    const edges = [{ from: neighbor, to: id, label: 'calls' }];
+    vm.runInContext(`
+      currentState.data = ${JSON.stringify({ nodes, edges })};
+      renderGraphEdges = () => {};
+    `, h.context);
+
+    const editor = { textContent: text };
+    graphBlurHandler(h, 1).call(editor);
+    vm.runInContext('handleConfirm()', h.context);
+    h.timers.shift()();
+
+    const result = h.state.results[0].data;
+    assert.deepEqual(result.nodes, [nodes[0], { id, label: expected }]);
+    assert.deepEqual(result.edges, edges);
+    assert.equal(String(editor.textContent), String(expected));
+  });
 }
 
 for (const [label, expected] of [
