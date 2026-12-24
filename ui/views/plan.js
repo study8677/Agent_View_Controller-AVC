@@ -113,7 +113,15 @@ function nextStepId(steps) {
   const ids = steps.map(s => (s.id === undefined || s.id === null) ? 0 : s.id);
   const nonNumeric = ids.some(id => typeof id !== 'number' || !Number.isFinite(id));
   if (!nonNumeric) {
-    return (steps.length > 0 ? Math.max(...ids) : 0) + 1;
+    const max = steps.length > 0 ? Math.max(...ids) : 0;
+    // max+1 can exceed Number.MAX_SAFE_INTEGER, where +1 no longer advances
+    // the number and two additions serialize the same id twice. Fall back to
+    // the smallest unused non-negative integer instead (PR #50 review).
+    if (Number.isSafeInteger(max + 1)) return max + 1;
+    const taken = new Set(ids);
+    let candidate = 1;
+    while (taken.has(candidate)) candidate++;
+    return candidate;
   }
   const taken = new Set();
   for (const id of ids) {

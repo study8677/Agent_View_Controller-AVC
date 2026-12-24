@@ -43,6 +43,22 @@ test('numeric IDs keep the max+1 sequence across two additions', () => {
   assert.deepEqual(serializedSteps(context).map(s => s.id), [1, 2, 3, 4]);
 });
 
+test('ids at Number.MAX_SAFE_INTEGER fall back to unused ids across two additions', () => {
+  // +1 past 2^53-1 no longer advances the number, so a naive max+1 assigns
+  // the same id twice. Both additions must still produce distinct ids.
+  const { context } = loadPlanHarness([
+    { id: Number.MAX_SAFE_INTEGER, label: 'huge', status: 'pending' },
+  ]);
+  context.addStep();
+  context.addStep();
+  const ids = serializedSteps(context).map(s => s.id);
+  assert.equal(ids.length, 3);
+  assert.ok(ids.every(id => id !== null && Number.isSafeInteger(id)),
+    `ids must stay safe integers after two additions: ${JSON.stringify(ids)}`);
+  assert.equal(new Set(ids).size, 3, 'the two new ids must not collide');
+  assert.equal(ids[0], Number.MAX_SAFE_INTEGER);
+});
+
 test('string IDs get distinct non-null IDs across two additions', () => {
   const { context } = loadPlanHarness([
     { id: 'prepare', label: 'a', status: 'pending' },
