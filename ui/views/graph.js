@@ -197,7 +197,17 @@ function renderGraphEdges() {
       pairOrdinal.set(key, ord + 1);
       // Perpendicular offset: ±8px per extra parallel edge, centered.
       const offset = total > 1 ? (ord - (total - 1) / 2) * 14 : 0;
-      const [lx, ly] = midpointWithPerp(x1, y1, x2, y2, offset);
+      // Stagger along the perpendicular of a CANONICAL direction for the
+      // unordered node pair (sorted endpoints). Using each edge's own
+      // direction instead flips the perpendicular for the reversed edge,
+      // which cancels the intended separation and stacks reciprocal labels
+      // at the same spot (#38).
+      const sorted = [e.from, e.to].sort();
+      const lo = nodeById.get(sorted[0]);
+      const hi = nodeById.get(sorted[1]);
+      const [lx, ly] = (offset && lo && hi)
+        ? midpointWithPerp(lo.x, lo.y, hi.x, hi.y, offset)
+        : midpointWithPerp(x1, y1, x2, y2, offset);
 
       const text = document.createElementNS(NS, 'text');
       text.setAttribute('x', lx);
