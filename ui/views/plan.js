@@ -104,7 +104,24 @@ function deleteStep(index) {
 
 function addStep() {
   const steps = currentState.data.steps;
-  const newId = steps.length > 0 ? Math.max(...steps.map(s => s.id || 0)) + 1 : 1;
+  // Raw JSON may contain named IDs. Reserve numeric IDs and numeric strings
+  // without letting a nonnumeric ID poison the next number with NaN.
+  const used = new Set();
+  let highest = -Infinity;
+  for (const { id } of steps) {
+    const numeric = typeof id === 'number' || typeof id === 'string' ? Number(id) : NaN;
+    if (Number.isSafeInteger(numeric)) {
+      used.add(numeric);
+      highest = Math.max(highest, numeric);
+    }
+  }
+  let newId = highest + 1;
+  // At the safe integer limit (or with no numeric IDs), find a free integer
+  // rather than generating an ID that can no longer be incremented reliably.
+  if (!Number.isSafeInteger(newId)) {
+    newId = 1;
+    while (used.has(newId)) newId++;
+  }
   const newStep = { id: newId, label: t.newStep, status: 'pending' };
   steps.push(newStep);
   const expectedIndex = steps.length - 1;
