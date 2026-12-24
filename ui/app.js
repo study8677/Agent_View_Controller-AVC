@@ -257,6 +257,12 @@ function handleConfirm() {
   if (confirming) return;
   confirming = true;
 
+  // Freeze the accepted plan at confirmation time (#29). View keyboard
+  // shortcuts still run during the 600ms success animation and can mutate
+  // currentState, so serializing later would leak those edits into the
+  // returned JSON. Serialize once, here.
+  const accepted = JSON.stringify(currentState);
+
   const overlay = document.createElement('div');
   overlay.className = 'done-overlay';
   overlay.innerHTML = `
@@ -266,7 +272,7 @@ function handleConfirm() {
   document.body.appendChild(overlay);
 
   setTimeout(() => {
-    window.confirmResult(JSON.stringify(currentState));
+    window.confirmResult(accepted);
   }, 600);
 }
 
