@@ -298,6 +298,13 @@ function installKeyboardShortcuts() {
   document.addEventListener('keydown', (e) => {
     const editing = isUserEditing();
 
+    // IME composition (Chinese/Japanese input): key events during an active
+    // composition belong to the input method, not to AVC. Enter picks a
+    // candidate, Escape drops the composition, and Ctrl+Enter must not
+    // confirm the review mid-composition. keyCode 229 covers older engines
+    // that don't set isComposing (#41).
+    if (e.isComposing || e.keyCode === 229) return;
+
     if (e.key === 'Escape') {
       if (editing) {
         e.preventDefault();

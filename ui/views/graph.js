@@ -542,6 +542,11 @@ function graphOnMouseUp() {
 // ===== Label keydown (inside contenteditable) =====
 // Keep Enter from inserting newlines into the label; commit on Enter / Esc.
 function graphLabelKey(e) {
+  // IME composition: Enter picks a candidate and Escape cancels the
+  // composition — both must stay with the input method instead of blurring
+  // the label and committing a half-composed edit. keyCode 229 covers older
+  // engines that don't set isComposing (#41).
+  if (e.isComposing || e.keyCode === 229) return;
   if (e.key === 'Enter') {
     e.preventDefault();
     if (!e.metaKey && !e.ctrlKey) e.stopPropagation();
