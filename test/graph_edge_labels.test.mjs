@@ -20,13 +20,21 @@ class Element {
   removeChild(child) { this.children.splice(this.children.indexOf(child), 1); }
   setAttribute(name, value) { this.attrs[name] = String(value); }
   addEventListener(name, listener) { this.listeners[name] = listener; }
+  // Model SVG measurement with deliberately wide labels and a baseline
+  // offset. The browser fixture also checks real rendered text bounds.
+  getBBox() {
+    const width = this.textContent.length * 7;
+    return { x: Number(this.attrs.x) - width / 2,
+      y: Number(this.attrs.y) - 6, width, height: 12 };
+  }
 }
 
-function render(end, edges) {
+function render(end, edges, ids = ['n1', 'n2'], extraNodes = []) {
   const data = {
     nodes: [
-      { id: 'n1', x: 100, y: 100 },
-      { id: 'n2', x: end[0], y: end[1] },
+      { id: ids[0], x: 100, y: 100 },
+      { id: ids[1], x: end[0], y: end[1] },
+      ...extraNodes,
     ],
     edges: edges.map(edge => ({ ...edge })),
   };
@@ -66,33 +74,87 @@ function assertCoords(actual, expected) {
     'Expected ' + expected.join(', ') + '; got ' + actual.join(', ')));
 }
 
-const a = 7 / Math.sqrt(2);
-for (const [name, end, expected] of [
-  ['horizontal', [500, 100], [[300, 93], [300, 107]]],
-  ['vertical', [100, 500], [[107, 300], [93, 300]]],
-  ['diagonal', [500, 500], [[300 + a, 300 - a], [300 - a, 300 + a]]],
+function assertSeparated(a, b) {
+  const x = a.getBBox(), y = b.getBBox();
+  assert.ok(x.x + x.width <= y.x || y.x + y.width <= x.x ||
+    x.y + x.height <= y.y || y.y + y.height <= x.y,
+    'Label rectangles overlap: ' + JSON.stringify([x, y]));
+}
+
+for (const [name, end] of [
+  ['horizontal', [500, 100]],
+  ['vertical', [100, 500]],
+  ['diagonal', [500, 500]],
 ]) {
-  test(name + ' reciprocal labels occupy opposite sides of the midpoint', () => {
+  test(name + ' reciprocal labels occupy opposite sides without overlap', () => {
     const view = render(end, [forward, reverse]);
     const labels = view.labels();
     assert.deepEqual(labels.map(label => label.textContent), ['request', 'response']);
-    labels.forEach((label, index) => assertCoords(coords(label), expected[index]));
+    assertSeparated(...labels);
+    const midpoint = [(100 + end[0]) / 2, (100 + end[1]) / 2];
+    const normal = [100 - end[1], end[0] - 100];
+    const projection = label => coords(label).reduce((sum, value, i) =>
+      sum + (value - midpoint[i]) * normal[i], 0);
+    assert.ok(projection(labels[0]) < 0 && projection(labels[1]) > 0);
   });
 }
 
 test('reversing reciprocal insertion order keeps a common perpendicular', () => {
   const labels = render([500, 100], [reverse, forward]).labels();
   assert.deepEqual(labels.map(label => label.textContent), ['response', 'request']);
-  assertCoords(coords(labels[0]), [300, 93]);
-  assertCoords(coords(labels[1]), [300, 107]);
+  assertSeparated(...labels);
+  assert.ok(coords(labels[0])[1] < 100 && coords(labels[1])[1] > 100);
 });
 
 test('same-direction parallel labels remain separated', () => {
   for (const edge of [forward, reverse]) {
     const labels = render([500, 100], [edge, { ...edge, label: 'another' }]).labels();
     assert.deepEqual(labels.map(label => label.textContent), [edge.label, 'another']);
-    assert.deepEqual(labels.map(label => coords(label)).sort((a, b) => a[1] - b[1]), [[300, 93], [300, 107]]);
+    assertSeparated(...labels);
+    assert.ok(coords(labels[0])[1] < 100 && coords(labels[1])[1] > 100);
   }
+});
+
+test('numeric and string IDs remain distinct in either edge order', () => {
+  const a = { from: 7, to: '7', label: 'request' };
+  const b = { from: '7', to: 7, label: 'response' };
+  for (const edges of [[a, b], [b, a]]) {
+    const labels = render([100, 500], edges, [7, '7']).labels();
+    assertSeparated(...labels);
+    assert.ok(coords(labels[0])[0] > 100 && coords(labels[1])[0] < 100);
+  }
+});
+
+test('edge groups do not collide when IDs contain separators', () => {
+  const labels = render([500, 100], [
+    { from: 'a|b', to: 'c', label: 'first' },
+    { from: 'a', to: 'b|c', label: 'second' },
+  ], ['a|b', 'c'], [
+    { id: 'a', x: 100, y: 500 }, { id: 'b|c', x: 500, y: 500 },
+  ]).labels();
+  assertCoords(coords(labels[0]), [300, 100]);
+  assertCoords(coords(labels[1]), [300, 500]);
+});
+
+test('unlabelled edges do not shift a single visible label', () => {
+  const labels = render([100, 500], [forward, { from: 'n2', to: 'n1' }]).labels();
+  assertCoords(coords(labels[0]), [100, 300]);
+});
+
+test('three labels with unequal widths are separated on a vertical pair', () => {
+  const labels = render([100, 500], [
+    { ...forward, label: 'x' }, { ...reverse, label: 'a considerably wider response' },
+    { ...forward, label: 'done' },
+  ]).labels();
+  for (let i = 0; i < labels.length; i++) {
+    for (let j = i + 1; j < labels.length; j++) assertSeparated(labels[i], labels[j]);
+  }
+});
+
+test('coincident node centers use a finite fallback perpendicular', () => {
+  const labels = render([100, 100], [forward, reverse]).labels();
+  assertSeparated(...labels);
+  assert.ok(labels.every(label => coords(label).every(Number.isFinite)));
 });
 
 test('single label stays centered regardless of direction', () => {

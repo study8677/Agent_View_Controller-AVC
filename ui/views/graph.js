@@ -134,13 +134,7 @@ function renderGraphEdges() {
   const edges = currentState.data.edges;
   const nodeById = new Map(nodes.map((n) => [n.id, n]));
 
-  // Group bidirectional / parallel edges so we can stagger labels.
-  const pairOrdinal = new Map(); // key="a|b" sorted → next ordinal
-  const pairTotal = new Map();
-  edges.forEach((e) => {
-    const key = [e.from, e.to].sort().join('|');
-    pairTotal.set(key, (pairTotal.get(key) || 0) + 1);
-  });
+  const labelGroups = new Map();
 
   // Wipe everything but <defs> (defs is the first child we rendered).
   while (svg.lastChild && svg.lastChild.tagName !== 'defs') {
@@ -191,26 +185,37 @@ function renderGraphEdges() {
     svg.appendChild(hit);
 
     if (e.label) {
-      const pair = [e.from, e.to].sort();
-      const key = pair.join('|');
-      const total = pairTotal.get(key) || 1;
-      const ord = pairOrdinal.get(key) || 0;
-      pairOrdinal.set(key, ord + 1);
-      // Perpendicular offset: ±8px per extra parallel edge, centered.
-      const offset = total > 1 ? (ord - (total - 1) / 2) * 14 : 0;
-      // Use one perpendicular orientation for both directions of a pair.
-      const [lx, ly] = midpointWithPerp(x1, y1, x2, y2, e.from === pair[0] ? offset : -offset);
+      // Keep numeric and string IDs distinct, including IDs containing '|'.
+      const fromKey = JSON.stringify([typeof e.from, e.from]);
+      const toKey = JSON.stringify([typeof e.to, e.to]);
+      const canonical = fromKey <= toKey;
+      const key = JSON.stringify(canonical ? [fromKey, toKey] : [toKey, fromKey]);
+      let group = labelGroups.get(key);
+      if (!group) {
+        const dx = canonical ? to.x - from.x : from.x - to.x;
+        const dy = canonical ? to.y - from.y : from.y - to.y;
+        const len = Math.hypot(dx, dy);
+        group = {
+          x: (x1 + x2) / 2, y: (y1 + y2) / 2,
+          nx: len ? -dy / len : 0, ny: len ? dx / len : 1,
+          labels: [],
+        };
+        labelGroups.set(key, group);
+      }
 
       const text = document.createElementNS(NS, 'text');
-      text.setAttribute('x', lx);
-      text.setAttribute('y', ly);
+      text.setAttribute('x', group.x);
+      text.setAttribute('y', group.y);
       text.setAttribute('class', 'graph-edge-label' + (isSelected ? ' selected' : ''));
       text.setAttribute('text-anchor', 'middle');
       text.setAttribute('dominant-baseline', 'central');
       text.textContent = e.label;
       svg.appendChild(text);
+      group.labels.push(text);
     }
   });
+
+  labelGroups.forEach(spaceGraphEdgeLabels);
 }
 
 // Shorten a line so its endpoint sits at the bounding box edge of the target
@@ -238,17 +243,32 @@ function shortenLineToNodeEdge(x1, y1, x2, y2) {
   return [newX1, newY1, newX2, newY2];
 }
 
-function midpointWithPerp(x1, y1, x2, y2, perpOffset) {
-  const mx = (x1 + x2) / 2;
-  const my = (y1 + y2) / 2;
-  if (!perpOffset) return [mx, my];
-  const dx = x2 - x1;
-  const dy = y2 - y1;
-  const len = Math.sqrt(dx * dx + dy * dy) || 1;
-  // Perpendicular unit vector (rotate 90°).
-  const px = -dy / len;
-  const py = dx / len;
-  return [mx + px * perpOffset, my + py * perpOffset];
+// Pack measured text bounds along the shared perpendicular. Projecting
+// each rectangle onto that axis guarantees non-overlap even on diagonals;
+// the gap also leaves room for the 4px background stroke around the text.
+function spaceGraphEdgeLabels({ x, y, nx, ny, labels }) {
+  if (labels.length < 2) return;
+
+  const gap = 6;
+  let cursor = 0;
+  const offsets = labels.map((label) => {
+    const box = label.getBBox();
+    const left = (box.x - x) * nx;
+    const top = (box.y - y) * ny;
+    const width = box.width * nx;
+    const height = box.height * ny;
+    const min = left + top + Math.min(0, width) + Math.min(0, height);
+    const max = left + top + Math.max(0, width) + Math.max(0, height);
+    const offset = cursor - min;
+    cursor += max - min + gap;
+    return offset;
+  });
+  const center = (cursor - gap) / 2;
+  labels.forEach((label, i) => {
+    const offset = offsets[i] - center;
+    label.setAttribute('x', x + nx * offset);
+    label.setAttribute('y', y + ny * offset);
+  });
 }
 
 // ===== Layout =====
