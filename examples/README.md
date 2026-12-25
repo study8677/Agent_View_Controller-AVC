@@ -11,17 +11,19 @@ avc --no-threshold < examples/code-refactor.json
 
 See [docs/agent-integrations.md](../docs/agent-integrations.md) for live `claude -p` and `codex exec` invocation patterns.
 
-| File | Scenario | Language |
-|------|----------|----------|
-| `first-review.json` | Three-step documentation review, also used by `avc demo` | en |
-| `execution-plan.json` | 7-step microservice refactor (split UserService, API Gateway, K8s) | zh |
-| `code-refactor.json` | Migrate session-based auth to JWT with refresh tokens | en |
-| `ci-cd-pipeline.json` | Set up GitHub Actions CI/CD for a Node.js project | en |
-| `incident-response.json` | Investigate and recover from a production PostgreSQL outage | zh |
-| `kubernetes-deploy.json` | Deploy a stateless service to Kubernetes with HPA and probes | ja |
-| `data-migration.json` | Migrate user data from PostgreSQL to MongoDB Atlas | fr |
-| `code-review-checklist.json` | Pre-merge review checklist for a feature PR | en |
-| `graph-microservices.json` | E-commerce microservice architecture (12 nodes, 17 edges) — **graph view** | en |
+| File | Scenario | Content language | UI locale (`lang`) |
+|------|----------|------------------|--------------------|
+| `first-review.json` | Three-step documentation review, also used by `avc demo` | en | en (default) |
+| `execution-plan.json` | 7-step microservice refactor (split UserService, API Gateway, K8s) | zh | en (default) |
+| `code-refactor.json` | Migrate session-based auth to JWT with refresh tokens | en | en |
+| `ci-cd-pipeline.json` | Set up GitHub Actions CI/CD for a Node.js project | en | en |
+| `incident-response.json` | Investigate and recover from a production PostgreSQL outage | zh | zh |
+| `kubernetes-deploy.json` | Deploy a stateless service to Kubernetes with HPA and probes | ja | ja |
+| `data-migration.json` | Migrate user data from PostgreSQL to MongoDB Atlas | fr | fr |
+| `code-review-checklist.json` | Pre-merge review checklist for a feature PR | en | en |
+| `graph-microservices.json` | E-commerce microservice architecture (12 nodes, 17 edges) — **graph view** | en | en |
+
+> **Content language vs UI locale:** The top-level `lang` field controls only the WebView UI chrome (buttons, status labels, tooltips). When `lang` is omitted, the UI defaults to English (`en`) even if the plan text itself is in another language. For example, `execution-plan.json` has Chinese content with default English controls, whereas `incident-response.json` sets `"lang": "zh"` explicitly for Chinese controls.
 
 ### Runnable Agent & Shell Examples
 

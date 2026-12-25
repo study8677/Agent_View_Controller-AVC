@@ -144,6 +144,8 @@ avc --no-threshold < examples/graph-microservices.json
 
 ## 📐 JSON Schema
 
+### 计划输入（`view: "plan"`）
+
 ```json
 {
   "view": "plan",
@@ -161,6 +163,30 @@ avc --no-threshold < examples/graph-microservices.json
   "actions": ["confirm", "cancel"]
 }
 ```
+
+### 依赖图输入（`view: "graph"`）
+
+```json
+{
+  "view": "graph",
+  "title": "最小微服务依赖图",
+  "lang": "zh",
+  "editable": true,
+  "token_count": 4500,
+  "data": {
+    "nodes": [
+      { "id": "gateway", "label": "API Gateway", "type": "gateway", "x": 800, "y": 120 },
+      { "id": "auth", "label": "Auth Service", "type": "service", "x": 400, "y": 280 }
+    ],
+    "edges": [
+      { "from": "gateway", "to": "auth", "label": "REST" }
+    ]
+  },
+  "actions": ["confirm", "cancel"]
+}
+```
+
+在 `data.edges` 中，`from` 和 `to` 引用 `data.nodes` 中节点的 `id`。完整图示例请参见 [`examples/graph-microservices.json`](examples/graph-microservices.json)。
 
 > 说明：
 > - `token_count` 是可选字段。如果省略，AVC 会根据 JSON 字节长度自动估算。

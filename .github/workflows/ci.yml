@@ -112,3 +112,21 @@ jobs:
 
       - name: Smoke test — example wrappers
         run: ./test/example_wrappers.test.sh
+
+  ui-tests:
+    name: JavaScript UI tests
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24'
+          package-manager-cache: false
+
+      - name: Run UI regression tests
+        run: node --test test/*.test.mjs
