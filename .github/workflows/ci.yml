@@ -110,6 +110,9 @@ jobs:
           fi
           echo "All ${#examples[@]} example(s) passed smoke test."
 
+      - name: Smoke test — example wrappers
+        run: ./test/example_wrappers.test.sh
+
   ui-tests:
     name: JavaScript UI tests
     runs-on: ubuntu-latest
