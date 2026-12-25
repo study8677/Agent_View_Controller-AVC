@@ -12,7 +12,7 @@ const repoRoot = path.resolve(__dirname, '..');
 // stubbed window.confirmResult, so the confirmation lifecycle (#29) can be
 // replayed without a native GUI: confirm, mutate during the animation, then
 // fire the animation timer and inspect the exact JSON that was sent back.
-function createHarness() {
+function createHarness({ animatedRows = false } = {}) {
   const docListeners = new Map();
   const timers = [];
   const state = { results: [], canceled: 0 };
@@ -35,7 +35,9 @@ function createHarness() {
       textContent: '', innerHTML: '', style: {},
       classList: { add() {}, remove() {}, contains: () => false },
     }),
-    querySelector: () => null,
+    querySelector: selector => animatedRows && /^\.step-item\[data-index="\d+"\]$/.test(selector)
+      ? { classList: { add() {} } }
+      : null,
     querySelectorAll: () => [],
     createElement: () => ({
       tagName: 'DIV', className: '', textContent: '', innerHTML: '',
@@ -142,4 +144,66 @@ test('Escape before confirmation still cancels', () => {
   assert.equal(h.state.canceled, 1);
   assert.equal(h.state.results.length, 0);
   assert.equal(h.timers.length, 0);
+});
+
+for (const key of ['Delete', 'Backspace']) {
+  test(`${key} before confirmation is included even while removal animation is pending`, () => {
+    const h = createHarness({ animatedRows: true });
+    h.dispatchKey(key);
+    assert.equal(h.timers[0].ms, 160);
+    assert.equal(vm.runInContext('currentState.data.steps.length', h.context), 2);
+    h.dispatchKey('Enter', { ctrlKey: true });
+    h.dispatchKey('Enter', { ctrlKey: true });
+    assert.deepEqual(h.timers.map(timer => timer.ms), [160, 600]);
+    h.timers[0].fn();
+    h.timers[1].fn();
+    assert.equal(h.state.results.length, 1);
+    assert.deepEqual(h.state.results[0].data.steps.map(s => s.id), [2]);
+    assert.equal(vm.runInContext('currentState.data.steps[0].id', h.context), 2);
+  });
+
+  test(`${key} before confirmation also works after removal animation settles`, () => {
+    const h = createHarness({ animatedRows: true });
+    h.dispatchKey(key);
+    h.timers[0].fn();
+    vm.runInContext('handleConfirm()', h.context);
+    h.timers[1].fn();
+    assert.deepEqual(h.state.results[0].data.steps.map(s => s.id), [2]);
+  });
+
+  test(`${key} after confirmation cannot change the accepted plan`, () => {
+    const h = createHarness({ animatedRows: true });
+    h.dispatchKey('Enter', { ctrlKey: true });
+    h.dispatchKey(key);
+    h.timers[1].fn();
+    assert.equal(vm.runInContext('currentState.data.steps.length', h.context), 1);
+    h.timers[0].fn();
+    assert.deepEqual(h.state.results[0].data.steps.map(s => s.id), [1, 2]);
+  });
+}
+
+test('confirmation settles the original targets despite reordering, focus changes, and repeated deletes', () => {
+  const h = createHarness({ animatedRows: true });
+  vm.runInContext("currentState.data.steps.push({ id: 3, label: 'Step 3', status: 'pending' })", h.context);
+  h.dispatchKey('Delete');
+  h.dispatchKey('Delete'); // same target must not remove a neighbour
+  h.dispatchKey('ArrowDown', { altKey: true }); // move step 1 past step 2
+  h.dispatchKey('ArrowDown'); // focus step 3
+  h.dispatchKey('Backspace');
+  vm.runInContext('handleConfirm()', h.context); // confirm button entry point
+  for (const timer of h.timers.filter(timer => timer.ms < 600)) timer.fn();
+  h.timers.find(timer => timer.ms === 600).fn();
+  assert.equal(h.state.results.length, 1);
+  assert.deepEqual(h.state.results[0].data.steps.map(s => s.id), [2]);
+  assert.deepEqual(vm.runInContext('JSON.stringify(currentState.data.steps.map(s => s.id))', h.context), '[2]');
+});
+
+test('a pending target removed through another control does not delete its replacement on confirm', () => {
+  const h = createHarness({ animatedRows: true });
+  h.dispatchKey('Backspace');
+  vm.runInContext('deleteStep(0)', h.context);
+  vm.runInContext('handleConfirm()', h.context);
+  h.timers[0].fn();
+  h.timers[1].fn();
+  assert.deepEqual(h.state.results[0].data.steps.map(s => s.id), [2]);
 });

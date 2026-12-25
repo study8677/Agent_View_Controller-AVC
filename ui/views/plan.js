@@ -14,6 +14,7 @@
 
 let dragSrcIndex = null;
 let focusedIndex = 0; // which step is currently keyboard-focused
+const pendingPlanDeletions = new Set();
 
 function stepFallbackLabel(index) {
   return 'Step ' + (index + 1);
@@ -130,6 +131,20 @@ function deleteStep(index) {
     focusedIndex = currentState.data.steps.length - 1;
   }
   renderPlanView();
+}
+
+function settlePlanDeletion(target) {
+  if (!pendingPlanDeletions.delete(target)) return;
+  // Focus or order may have changed during the animation: remove the
+  // original step wherever it is now, and do nothing if it is gone.
+  const at = (currentState.data?.steps || []).indexOf(target);
+  if (at === -1) return;
+  if (at < focusedIndex) focusedIndex--;
+  deleteStep(at);
+}
+
+function settlePendingPlanDeletions() {
+  for (const target of pendingPlanDeletions) settlePlanDeletion(target);
 }
 
 function addStep() {
@@ -262,15 +277,11 @@ function handlePlanKey(e) {
       const target = steps[index];
       const el = document.querySelector(`.step-item[data-index="${index}"]`);
       if (el) {
-        el.classList.add('removing');
-        setTimeout(() => {
-          // Focus or order may have changed during the animation: remove the
-          // original step wherever it is now, and do nothing if it is gone.
-          const at = (currentState.data?.steps || []).indexOf(target);
-          if (at === -1) return;
-          if (at < focusedIndex) focusedIndex--;
-          deleteStep(at);
-        }, 160);
+        if (!pendingPlanDeletions.has(target)) {
+          pendingPlanDeletions.add(target);
+          el.classList.add('removing');
+          setTimeout(() => settlePlanDeletion(target), 160);
+        }
       } else {
         deleteStep(index);
       }

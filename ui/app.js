@@ -266,6 +266,10 @@ function handleConfirm() {
   }
   confirming = true;
 
+  // A removal requested before confirmation is already part of the user's
+  // edit, even if its animation has not finished.
+  if (inputData?.view === 'plan') settlePendingPlanDeletions();
+
   // Freeze the accepted plan at confirmation time (#29). View keyboard
   // shortcuts still run during the 600ms success animation and can mutate
   // currentState, so serializing later would leak those edits into the
