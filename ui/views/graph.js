@@ -433,8 +433,10 @@ function graphSelectEdge(idx) {
 
 // Background click → deselect everything and cancel pending edge.
 function graphViewportClick(event) {
-  if (event.target.id !== 'graph-world' && event.target.id !== 'graph-edges-svg') return;
+  const { id } = event.target;
+  if (id !== 'graph-world' && id !== 'graph-edges-svg' && id !== 'graph-nodes') return;
   graphCancelEdgeMode();
+  graphState.selectedNodeId = null;
   graphState.selectedEdge = null;
   renderGraphContent();
 }
