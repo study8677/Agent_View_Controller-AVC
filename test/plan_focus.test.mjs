@@ -115,3 +115,76 @@ test('empty and single-step plans do not create extra highlights', () => {
   assert.deepEqual(single.focused(), [0]);
   assert.equal(single.renders, 1);
 });
+
+test('clearing label- or name-based steps normalizes visible text and confirmed JSON', () => {
+  const appSource = fs.readFileSync(new URL('../ui/app.js', import.meta.url), 'utf8');
+  const confirmMatch = appSource.match(/let confirming = false;[\s\S]*?function handleConfirm\(\) \{[\s\S]*?\n\}/);
+  assert.ok(confirmMatch, 'handleConfirm found in ui/app.js');
+
+  const steps = [
+    { id: 10, label: 'Review', status: 'pending', skipped: false },
+    { id: 20, name: 'Deploy', status: 'pending' },
+    { id: 30, label: '   ', status: 'pending', skipped: true },
+    { id: 40, label: '  Ship  ', name: 'legacy', status: 'pending' },
+  ];
+  let lastHtml = '';
+  let confirmed = null;
+  const labelNodes = steps.map(() => ({ textContent: '' }));
+  const activeEl = {
+    isContentEditable: true,
+    blur() {
+      vm.runInContext("onStepEdit(0, '')", context);
+    },
+  };
+  const context = vm.createContext({
+    currentState: { editable: true, data: { steps } },
+    inputData: { view: 'plan' },
+    document: {
+      activeElement: activeEl,
+      body: { appendChild() {} },
+      createElement: () => ({ className: '', innerHTML: '' }),
+      getElementById: () => ({
+        set innerHTML(html) { lastHtml = html; },
+      }),
+      querySelectorAll: () => [],
+      querySelector(selector) {
+        const match = selector.match(/data-index="(\d+)"/);
+        if (!match) return null;
+        return selector.includes('.step-label') ? labelNodes[Number(match[1])] : null;
+      },
+    },
+    window: { confirmResult(payload) { confirmed = JSON.parse(payload); } },
+    t: { addStep: 'Add', newStep: 'New', restore: 'Restore', skip: 'Skip', delete: 'Delete', doneMessage: 'Done' },
+    escHtml: String,
+    updateInfo() {},
+    registerView() {},
+    registerKeyHandler() {},
+    registerInfoUpdater() {},
+    setTimeout(fn) { fn(); },
+  });
+
+  vm.runInContext(source, context);
+  vm.runInContext(confirmMatch[0], context);
+  vm.runInContext('renderPlanView()', context);
+
+  // Clearing a name-based step updates name without adding label.
+  vm.runInContext("onStepEdit(1, '   ')", context);
+  assert.equal(steps[1].name, 'Step 2');
+  assert.equal('label' in steps[1], false);
+  assert.equal(labelNodes[1].textContent, 'Step 2');
+
+  // Toggle skip triggers rerender; blank pre-existing label renders as Step 3.
+  vm.runInContext('toggleSkip(0)', context);
+  assert.match(lastHtml, />Step 2</);
+  assert.match(lastHtml, />Step 3</);
+
+  // Confirm blurs active editor (clears step 0) and normalizes all remaining steps.
+  vm.runInContext('handleConfirm()', context);
+  assert.ok(confirmed);
+  assert.deepEqual(confirmed.data.steps, [
+    { id: 10, label: 'Step 1', status: 'pending', skipped: true },
+    { id: 20, name: 'Step 2', status: 'pending' },
+    { id: 30, label: 'Step 3', status: 'pending', skipped: true },
+    { id: 40, label: 'Ship', name: 'legacy', status: 'pending' },
+  ]);
+});
