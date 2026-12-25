@@ -412,6 +412,7 @@ function graphSelectEdge(idx) {
 function graphViewportClick(event) {
   if (event.target.id !== 'graph-world' && event.target.id !== 'graph-edges-svg') return;
   graphCancelEdgeMode();
+  graphState.selectedNodeId = null;
   graphState.selectedEdge = null;
   renderGraphContent();
 }

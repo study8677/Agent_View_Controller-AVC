@@ -230,6 +230,47 @@ test('graph: Escape outside edge mode still cancels the review', () => {
   assert.equal(h.state.canceled, 1);
 });
 
+for (const target of ['graph-world', 'graph-edges-svg']) {
+  for (const key of ['Delete', 'Backspace']) {
+    test(`graph: ${target} click clears node selection before ${key}`, () => {
+      const h = createHarness('graph');
+      vm.runInContext(`
+        currentState.data.edges = [{ from: 'n1', to: 'n2' }];
+        graphFocusNode('n1');
+        graphStartEdge();
+        graphHandleEdgeModeClick('n2');
+      `, h.context);
+      const before = vm.runInContext('JSON.stringify(currentState.data)', h.context);
+      vm.runInContext('graphViewportClick', h.context)({ target: { id: target } });
+
+      assert.equal(h.dispatchKey(key).defaultPrevented, false);
+      assert.equal(vm.runInContext('JSON.stringify(currentState.data)', h.context), before);
+      assert.equal(vm.runInContext('graphState.selectedNodeId', h.context), null);
+      assert.equal(vm.runInContext('graphState.pendingEdgeStart', h.context), null);
+      assert.equal(vm.runInContext('graphState.drawingEdge', h.context), false);
+
+      vm.runInContext("graphFocusNode('n1')", h.context);
+      assert.equal(h.dispatchKey(key).defaultPrevented, true);
+      assert.equal(vm.runInContext('currentState.data.nodes.length', h.context), 1);
+      assert.equal(vm.runInContext('currentState.data.nodes[0].id', h.context), 'n2');
+    });
+  }
+
+  test(`graph: ${target} click clears edge selection until the edge is selected again`, () => {
+    const h = createHarness('graph');
+    vm.runInContext("currentState.data.edges = [{ from: 'n1', to: 'n2' }]; graphSelectEdge(0);", h.context);
+    vm.runInContext('graphViewportClick', h.context)({ target: { id: target } });
+    assert.equal(vm.runInContext('graphState.selectedEdge', h.context), null);
+    assert.equal(h.dispatchKey('Delete').defaultPrevented, false);
+    assert.equal(vm.runInContext('currentState.data.edges.length', h.context), 1);
+
+    vm.runInContext('graphSelectEdge(0)', h.context);
+    assert.equal(h.dispatchKey('Delete').defaultPrevented, true);
+    assert.equal(vm.runInContext('currentState.data.edges.length', h.context), 0);
+    assert.equal(vm.runInContext('currentState.data.nodes.length', h.context), 2);
+  });
+}
+
 test('graph: Escape while editing a label blurs active element without cancelling review or edge mode', () => {
   const h = createHarness('graph');
   let blurred = false;
