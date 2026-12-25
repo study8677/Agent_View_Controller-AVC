@@ -344,6 +344,7 @@ function graphAddNode() {
   const { x, y } = findEmptyPosition(nodes);
   nodes.push({ id, label: t.graphNewNode, type: 'default', x, y });
   graphState.selectedNodeId = id;
+  graphState.selectedEdge = null;
   renderGraphContent();
   updateInfo();
   setTimeout(() => graphEditNodeLabel(id), 30);

@@ -571,3 +571,42 @@ test('graph: Ctrl+Enter does not blur a graph editor', () => {
   assert.equal(h.state.results.length, 1);
   assert.equal(h.state.results[0].data.nodes[0].label, 'Start');
 });
+
+function graphWithSelectedEdge(h) {
+  vm.runInContext(`
+    currentState.data.edges = [{ from: 'n1', to: 'n2' }];
+    graphSelectEdge(0);
+  `, h.context);
+  assert.equal(vm.runInContext('graphState.selectedEdge.idx', h.context), 0);
+}
+const graphIds = (h) => JSON.parse(vm.runInContext('JSON.stringify(currentState.data.nodes.map(n => n.id))', h.context));
+const graphEdges = (h) => JSON.parse(vm.runInContext('JSON.stringify(currentState.data.edges)', h.context));
+
+test('graph: adding a node clears the previous edge selection', () => {
+  const h = createHarness('graph');
+  graphWithSelectedEdge(h);
+  vm.runInContext('graphAddNode();', h.context);
+  assert.equal(vm.runInContext('graphState.selectedEdge', h.context), null);
+  assert.equal(vm.runInContext('graphState.selectedNodeId', h.context), graphIds(h)[2]);
+});
+
+for (const key of ['Delete', 'Backspace']) {
+  test(`graph: A then ${key} removes the new node and keeps the previously selected edge`, () => {
+    const h = createHarness('graph');
+    graphWithSelectedEdge(h);
+    assert.equal(h.dispatchKey('a').defaultPrevented, true);
+    const added = graphIds(h)[2];
+    assert.ok(added);
+    assert.equal(h.dispatchKey(key).defaultPrevented, true);
+    assert.deepEqual(graphIds(h), ['n1', 'n2']);
+    assert.deepEqual(graphEdges(h), [{ from: 'n1', to: 'n2' }]);
+  });
+
+  test(`graph: ${key} still deletes an explicitly selected edge`, () => {
+    const h = createHarness('graph');
+    graphWithSelectedEdge(h);
+    assert.equal(h.dispatchKey(key).defaultPrevented, true);
+    assert.deepEqual(graphEdges(h), []);
+    assert.deepEqual(graphIds(h), ['n1', 'n2']);
+  });
+}
