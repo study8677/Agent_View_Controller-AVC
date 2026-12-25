@@ -14,6 +14,36 @@
 
 let dragSrcIndex = null;
 let focusedIndex = 0; // which step is currently keyboard-focused
+const pendingPlanDeletions = new Set();
+
+function stepFallbackLabel(index) {
+  return 'Step ' + (index + 1);
+}
+
+function resolveStepText(text, index) {
+  const trimmed = typeof text === 'string' ? text.trim() : '';
+  return trimmed || stepFallbackLabel(index);
+}
+
+function getStepDisplayLabel(step, index) {
+  const raw = step.label !== undefined ? step.label : step.name;
+  return resolveStepText(raw, index);
+}
+
+function setStepLabel(step, index, text) {
+  const value = resolveStepText(text, index);
+  if (step.label !== undefined) step.label = value;
+  else step.name = value;
+  return value;
+}
+
+function normalizePlanSteps() {
+  const steps = currentState.data?.steps || [];
+  steps.forEach((step, i) => {
+    const raw = step.label !== undefined ? step.label : step.name;
+    setStepLabel(step, i, raw);
+  });
+}
 
 function renderPlanView() {
   const steps = currentState.data?.steps || [];
@@ -43,7 +73,7 @@ function renderPlanView() {
         <div class="step-content">
           <span class="step-label" contenteditable="${currentState.editable !== false}"
                 onfocus="setFocusedIndex(${i})"
-                onblur="onStepEdit(${i}, this.textContent)">${escHtml(step.label || step.name || ('Step ' + (i+1)))}</span>
+                onblur="onStepEdit(${i}, this.textContent)">${escHtml(getStepDisplayLabel(step, i))}</span>
         </div>
         <span class="step-status ${statusCls}">${statusCls}</span>
         <div class="step-actions">
@@ -78,8 +108,9 @@ function setFocusedIndex(i) {
 function onStepEdit(index, text) {
   const steps = currentState.data.steps;
   if (steps[index]) {
-    if (steps[index].label !== undefined) steps[index].label = text;
-    else steps[index].name = text;
+    const value = setStepLabel(steps[index], index, text);
+    const el = document.querySelector(`.step-item[data-index="${index}"] .step-label`);
+    if (el && el.textContent !== value) el.textContent = value;
   }
   updateInfo();
 }
@@ -102,9 +133,40 @@ function deleteStep(index) {
   renderPlanView();
 }
 
+function settlePlanDeletion(target) {
+  if (!pendingPlanDeletions.delete(target)) return;
+  // Focus or order may have changed during the animation: remove the
+  // original step wherever it is now, and do nothing if it is gone.
+  const at = (currentState.data?.steps || []).indexOf(target);
+  if (at === -1) return;
+  if (at < focusedIndex) focusedIndex--;
+  deleteStep(at);
+}
+
+function settlePendingPlanDeletions() {
+  for (const target of pendingPlanDeletions) settlePlanDeletion(target);
+}
+
 function addStep() {
   const steps = currentState.data.steps;
-  const newId = steps.length > 0 ? Math.max(...steps.map(s => s.id || 0)) + 1 : 1;
+  // Raw JSON may contain named IDs. Reserve numeric IDs and numeric strings
+  // without letting a nonnumeric ID poison the next number with NaN.
+  const used = new Set();
+  let highest = -Infinity;
+  for (const { id } of steps) {
+    const numeric = typeof id === 'number' || typeof id === 'string' ? Number(id) : NaN;
+    if (Number.isSafeInteger(numeric)) {
+      used.add(numeric);
+      highest = Math.max(highest, numeric);
+    }
+  }
+  let newId = highest + 1;
+  // At the safe integer limit (or with no numeric IDs), find a free integer
+  // rather than generating an ID that can no longer be incremented reliably.
+  if (!Number.isSafeInteger(newId)) {
+    newId = 1;
+    while (used.has(newId)) newId++;
+  }
   const newStep = { id: newId, label: t.newStep, status: 'pending' };
   steps.push(newStep);
   const expectedIndex = steps.length - 1;
@@ -215,15 +277,11 @@ function handlePlanKey(e) {
       const target = steps[index];
       const el = document.querySelector(`.step-item[data-index="${index}"]`);
       if (el) {
-        el.classList.add('removing');
-        setTimeout(() => {
-          // Focus or order may have changed during the animation: remove the
-          // original step wherever it is now, and do nothing if it is gone.
-          const at = (currentState.data?.steps || []).indexOf(target);
-          if (at === -1) return;
-          if (at < focusedIndex) focusedIndex--;
-          deleteStep(at);
-        }, 160);
+        if (!pendingPlanDeletions.has(target)) {
+          pendingPlanDeletions.add(target);
+          el.classList.add('removing');
+          setTimeout(() => settlePlanDeletion(target), 160);
+        }
       } else {
         deleteStep(index);
       }

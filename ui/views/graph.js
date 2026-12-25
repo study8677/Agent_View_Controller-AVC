@@ -110,16 +110,19 @@ function renderGraphNodes() {
     const typeCls = GRAPH_KNOWN_TYPES.has(n.type) ? n.type : 'default';
     const selectedCls = n.id === graphState.selectedNodeId ? ' selected' : '';
     const pendingCls = n.id === graphState.pendingEdgeStart ? ' pending-edge' : '';
+    // Label edits must distinguish numeric IDs (including 0) from their string twins.
+    const labelId = typeof n.id === 'number' ? n.id : `'${jsId(n.id)}'`;
     html += `
       <div class="graph-node type-${typeCls}${selectedCls}${pendingCls}"
            data-node-id="${escHtml(n.id)}"
+           data-node-id-type="${typeof n.id}"
            style="left:${n.x - half}px;top:${n.y - halfH}px;
                   width:${GRAPH_NODE.width}px;height:${GRAPH_NODE.height}px;"
            onmousedown="graphNodeMouseDown(event, '${jsId(n.id)}')"
-           ondblclick="graphEditNodeLabel('${jsId(n.id)}')">
+           ondblclick="graphEditNodeLabel(${labelId})">
         <span class="graph-node-label"
               contenteditable="${readonly ? 'false' : 'true'}"
-              onblur="graphSaveNodeLabel('${jsId(n.id)}', this)"
+              onblur="graphSaveNodeLabel(${labelId}, this)"
               onkeydown="graphLabelKey(event)">${escHtml(n.label || n.id)}</span>
         <span class="graph-node-type">${escHtml(n.type || 'node')}</span>
       </div>`;
@@ -134,13 +137,7 @@ function renderGraphEdges() {
   const edges = currentState.data.edges;
   const nodeById = new Map(nodes.map((n) => [n.id, n]));
 
-  // Group bidirectional / parallel edges so we can stagger labels.
-  const pairOrdinal = new Map(); // key="a|b" sorted → next ordinal
-  const pairTotal = new Map();
-  edges.forEach((e) => {
-    const key = [e.from, e.to].sort().join('|');
-    pairTotal.set(key, (pairTotal.get(key) || 0) + 1);
-  });
+  const labelGroups = new Map();
 
   // Wipe everything but <defs> (defs is the first child we rendered).
   while (svg.lastChild && svg.lastChild.tagName !== 'defs') {
@@ -191,24 +188,37 @@ function renderGraphEdges() {
     svg.appendChild(hit);
 
     if (e.label) {
-      const key = [e.from, e.to].sort().join('|');
-      const total = pairTotal.get(key) || 1;
-      const ord = pairOrdinal.get(key) || 0;
-      pairOrdinal.set(key, ord + 1);
-      // Perpendicular offset: ±8px per extra parallel edge, centered.
-      const offset = total > 1 ? (ord - (total - 1) / 2) * 14 : 0;
-      const [lx, ly] = midpointWithPerp(x1, y1, x2, y2, offset);
+      // Keep numeric and string IDs distinct, including IDs containing '|'.
+      const fromKey = JSON.stringify([typeof e.from, e.from]);
+      const toKey = JSON.stringify([typeof e.to, e.to]);
+      const canonical = fromKey <= toKey;
+      const key = JSON.stringify(canonical ? [fromKey, toKey] : [toKey, fromKey]);
+      let group = labelGroups.get(key);
+      if (!group) {
+        const dx = canonical ? to.x - from.x : from.x - to.x;
+        const dy = canonical ? to.y - from.y : from.y - to.y;
+        const len = Math.hypot(dx, dy);
+        group = {
+          x: (x1 + x2) / 2, y: (y1 + y2) / 2,
+          nx: len ? -dy / len : 0, ny: len ? dx / len : 1,
+          labels: [],
+        };
+        labelGroups.set(key, group);
+      }
 
       const text = document.createElementNS(NS, 'text');
-      text.setAttribute('x', lx);
-      text.setAttribute('y', ly);
+      text.setAttribute('x', group.x);
+      text.setAttribute('y', group.y);
       text.setAttribute('class', 'graph-edge-label' + (isSelected ? ' selected' : ''));
       text.setAttribute('text-anchor', 'middle');
       text.setAttribute('dominant-baseline', 'central');
       text.textContent = e.label;
       svg.appendChild(text);
+      group.labels.push(text);
     }
   });
+
+  labelGroups.forEach(spaceGraphEdgeLabels);
 }
 
 // Shorten a line so its endpoint sits at the bounding box edge of the target
@@ -236,17 +246,32 @@ function shortenLineToNodeEdge(x1, y1, x2, y2) {
   return [newX1, newY1, newX2, newY2];
 }
 
-function midpointWithPerp(x1, y1, x2, y2, perpOffset) {
-  const mx = (x1 + x2) / 2;
-  const my = (y1 + y2) / 2;
-  if (!perpOffset) return [mx, my];
-  const dx = x2 - x1;
-  const dy = y2 - y1;
-  const len = Math.sqrt(dx * dx + dy * dy) || 1;
-  // Perpendicular unit vector (rotate 90°).
-  const px = -dy / len;
-  const py = dx / len;
-  return [mx + px * perpOffset, my + py * perpOffset];
+// Pack measured text bounds along the shared perpendicular. Projecting
+// each rectangle onto that axis guarantees non-overlap even on diagonals;
+// the gap also leaves room for the 4px background stroke around the text.
+function spaceGraphEdgeLabels({ x, y, nx, ny, labels }) {
+  if (labels.length < 2) return;
+
+  const gap = 6;
+  let cursor = 0;
+  const offsets = labels.map((label) => {
+    const box = label.getBBox();
+    const left = (box.x - x) * nx;
+    const top = (box.y - y) * ny;
+    const width = box.width * nx;
+    const height = box.height * ny;
+    const min = left + top + Math.min(0, width) + Math.min(0, height);
+    const max = left + top + Math.max(0, width) + Math.max(0, height);
+    const offset = cursor - min;
+    cursor += max - min + gap;
+    return offset;
+  });
+  const center = (cursor - gap) / 2;
+  labels.forEach((label, i) => {
+    const offset = offsets[i] - center;
+    label.setAttribute('x', x + nx * offset);
+    label.setAttribute('y', y + ny * offset);
+  });
 }
 
 // ===== Layout =====
@@ -255,15 +280,57 @@ function ensureNodePositions(nodes) {
   const missing = nodes.filter((n) => n.x == null || n.y == null);
   if (missing.length === 0) return;
 
+  const positioned = nodes.filter((n) => n.x != null && n.y != null);
   const cx = GRAPH_WORLD.width / 2;
   const cy = GRAPH_WORLD.height / 2;
   const radius = Math.min(360, 140 + missing.length * 18);
 
   missing.forEach((n, i) => {
     const angle = (i / missing.length) * Math.PI * 2 - Math.PI / 2;
-    n.x = cx + Math.cos(angle) * radius;
-    n.y = cy + Math.sin(angle) * radius;
+    const x = cx + Math.cos(angle) * radius;
+    const y = cy + Math.sin(angle) * radius;
+    const position = findInitialPosition(positioned, x, y);
+    n.x = position.x;
+    n.y = position.y;
+    positioned.push(n);
   });
+}
+
+// Keep the circular position if it fits. Otherwise, try positions alongside
+// occupied rectangles and the world edges. Those boundaries include a free
+// position whenever another node can fit amongst the current fixed positions.
+function findInitialPosition(positioned, preferredX, preferredY) {
+  const { width, height } = GRAPH_NODE;
+  const fits = (x, y) => positioned.every((n) =>
+    Math.abs(n.x - x) >= width || Math.abs(n.y - y) >= height
+  );
+  if (fits(preferredX, preferredY)) return { x: preferredX, y: preferredY };
+
+  const minX = width / 2;
+  const maxX = GRAPH_WORLD.width - minX;
+  const ys = new Set([height / 2, GRAPH_WORLD.height - height / 2, preferredY]);
+  for (const n of positioned) {
+    ys.add(n.y - height);
+    ys.add(n.y + height);
+  }
+  const rows = [...ys]
+    .filter((y) => y >= height / 2 && y <= GRAPH_WORLD.height - height / 2)
+    .sort((a, b) => Math.abs(a - preferredY) - Math.abs(b - preferredY) || a - b);
+
+  const byX = [...positioned].sort((a, b) => a.x - b.x);
+  for (const y of rows) {
+    // Only nodes whose vertical spans intersect this row block its x positions.
+    // Sweep their horizontal intervals instead of testing a cartesian grid.
+    let x = minX;
+    for (const n of byX) {
+      if (Math.abs(n.y - y) >= height) continue;
+      if (x <= n.x - width) break;
+      if (x < n.x + width) x = n.x + width;
+    }
+    if (x <= maxX && fits(x, y)) return { x, y };
+  }
+  // The canvas is full; preserve the previous circular fallback.
+  return { x: preferredX, y: preferredY };
 }
 
 // Find a roughly-empty spot near the canvas center for a new node. Spirals
@@ -299,6 +366,7 @@ function graphAddNode() {
   const { x, y } = findEmptyPosition(nodes);
   nodes.push({ id, label: t.graphNewNode, type: 'default', x, y });
   graphState.selectedNodeId = id;
+  graphState.selectedEdge = null;
   renderGraphContent();
   updateInfo();
   setTimeout(() => graphEditNodeLabel(id), 30);
@@ -317,7 +385,9 @@ function graphSaveNodeLabel(id, labelEl) {
 }
 
 function graphEditNodeLabel(id) {
-  const el = document.querySelector(`.graph-node[data-node-id="${cssId(id)}"] .graph-node-label`);
+  const el = document.querySelector(
+    `.graph-node[data-node-id="${cssId(id)}"][data-node-id-type="${typeof id}"] .graph-node-label`,
+  );
   if (!el) return;
   el.focus();
   selectAll(el);
@@ -500,6 +570,11 @@ function graphOnMouseUp() {
 // ===== Label keydown (inside contenteditable) =====
 // Keep Enter from inserting newlines into the label; commit on Enter / Esc.
 function graphLabelKey(e) {
+  // IME composition: Enter picks a candidate and Escape cancels the
+  // composition — both must stay with the input method instead of blurring
+  // the label and committing a half-composed edit. keyCode 229 covers older
+  // engines that don't set isComposing (#41).
+  if (e.isComposing || e.keyCode === 229) return;
   if (e.key === 'Enter') {
     e.preventDefault();
     if (!e.metaKey && !e.ctrlKey) e.stopPropagation();

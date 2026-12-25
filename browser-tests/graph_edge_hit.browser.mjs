@@ -6,7 +6,7 @@ import { after, before, test } from 'node:test';
 // Optional browser regression (no runtime dependency):
 //   npm install --no-save --no-package-lock playwright
 //   npx playwright install chromium
-//   node --test test/graph_edge_hit.browser.mjs
+//   node --test browser-tests/graph_edge_hit.browser.mjs
 // Set CHROMIUM_PATH to use an existing Chromium executable.
 const { chromium } = createRequire(import.meta.url)('playwright');
 const read = path => fs.readFileSync(new URL('../' + path, import.meta.url), 'utf8');

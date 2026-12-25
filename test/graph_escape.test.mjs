@@ -379,14 +379,43 @@ test('graph: label editor stops Escape and ordinary Enter from propagating after
   }
 });
 
-function graphBlurHandler(h) {
+function graphBlurHandler(h, index = 0) {
   const markup = vm.runInContext(
     "renderGraphNodes(); document.getElementById('graph-nodes').innerHTML",
     h.context,
   );
-  const match = markup.match(/onblur="([^"]+)"/);
+  const match = [...markup.matchAll(/onblur="([^"]+)"/g)][index];
   assert.ok(match, 'rendered graph label has a blur handler');
   return vm.runInContext(`(function () { ${match[1]} })`, h.context);
+}
+
+for (const [id, neighbor, text, expected] of [
+  [7, 'other', 'After', 'After'],
+  [7, '7', '  Numeric  ', 'Numeric'],
+  ['7', 7, '  String  ', 'String'],
+  [0, '0', 'Zero', 'Zero'],
+  [0, '0', '   ', 0],
+  ['0', 0, '   ', '0'],
+]) {
+  test(`graph: confirm label ${JSON.stringify(text)} for ID ${JSON.stringify(id)}`, () => {
+    const h = createHarness('graph', true);
+    const nodes = [{ id: neighbor, label: 'Keep' }, { id, label: 'Before' }];
+    const edges = [{ from: neighbor, to: id, label: 'calls' }];
+    vm.runInContext(`
+      currentState.data = ${JSON.stringify({ nodes, edges })};
+      renderGraphEdges = () => {};
+    `, h.context);
+
+    const editor = { textContent: text };
+    graphBlurHandler(h, 1).call(editor);
+    vm.runInContext('handleConfirm()', h.context);
+    h.timers.shift()();
+
+    const result = h.state.results[0].data;
+    assert.deepEqual(result.nodes, [nodes[0], { id, label: expected }]);
+    assert.deepEqual(result.edges, edges);
+    assert.equal(String(editor.textContent), String(expected));
+  });
 }
 
 for (const [label, expected] of [
@@ -542,3 +571,42 @@ test('graph: Ctrl+Enter does not blur a graph editor', () => {
   assert.equal(h.state.results.length, 1);
   assert.equal(h.state.results[0].data.nodes[0].label, 'Start');
 });
+
+function graphWithSelectedEdge(h) {
+  vm.runInContext(`
+    currentState.data.edges = [{ from: 'n1', to: 'n2' }];
+    graphSelectEdge(0);
+  `, h.context);
+  assert.equal(vm.runInContext('graphState.selectedEdge.idx', h.context), 0);
+}
+const graphIds = (h) => JSON.parse(vm.runInContext('JSON.stringify(currentState.data.nodes.map(n => n.id))', h.context));
+const graphEdges = (h) => JSON.parse(vm.runInContext('JSON.stringify(currentState.data.edges)', h.context));
+
+test('graph: adding a node clears the previous edge selection', () => {
+  const h = createHarness('graph');
+  graphWithSelectedEdge(h);
+  vm.runInContext('graphAddNode();', h.context);
+  assert.equal(vm.runInContext('graphState.selectedEdge', h.context), null);
+  assert.equal(vm.runInContext('graphState.selectedNodeId', h.context), graphIds(h)[2]);
+});
+
+for (const key of ['Delete', 'Backspace']) {
+  test(`graph: A then ${key} removes the new node and keeps the previously selected edge`, () => {
+    const h = createHarness('graph');
+    graphWithSelectedEdge(h);
+    assert.equal(h.dispatchKey('a').defaultPrevented, true);
+    const added = graphIds(h)[2];
+    assert.ok(added);
+    assert.equal(h.dispatchKey(key).defaultPrevented, true);
+    assert.deepEqual(graphIds(h), ['n1', 'n2']);
+    assert.deepEqual(graphEdges(h), [{ from: 'n1', to: 'n2' }]);
+  });
+
+  test(`graph: ${key} still deletes an explicitly selected edge`, () => {
+    const h = createHarness('graph');
+    graphWithSelectedEdge(h);
+    assert.equal(h.dispatchKey(key).defaultPrevented, true);
+    assert.deepEqual(graphEdges(h), []);
+    assert.deepEqual(graphIds(h), ['n1', 'n2']);
+  });
+}

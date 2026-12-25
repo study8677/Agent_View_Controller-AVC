@@ -144,6 +144,8 @@ avc --no-threshold < examples/graph-microservices.json
 
 ## JSON Schema
 
+### Plan input (`view: "plan"`)
+
 ```json
 {
   "view": "plan",
@@ -161,6 +163,30 @@ avc --no-threshold < examples/graph-microservices.json
   "actions": ["confirm", "cancel"]
 }
 ```
+
+### Graph input (`view: "graph"`)
+
+```json
+{
+  "view": "graph",
+  "title": "Minimal Microservice Graph",
+  "lang": "en",
+  "editable": true,
+  "token_count": 4500,
+  "data": {
+    "nodes": [
+      { "id": "gateway", "label": "API Gateway", "type": "gateway", "x": 800, "y": 120 },
+      { "id": "auth", "label": "Auth Service", "type": "service", "x": 400, "y": 280 }
+    ],
+    "edges": [
+      { "from": "gateway", "to": "auth", "label": "REST" }
+    ]
+  },
+  "actions": ["confirm", "cancel"]
+}
+```
+
+In `data.edges`, `from` and `to` reference node `id` values from `data.nodes`. See [`examples/graph-microservices.json`](examples/graph-microservices.json) for a full graph example.
 
 > Notes:
 > - `token_count` is optional. If omitted, AVC estimates from byte length.

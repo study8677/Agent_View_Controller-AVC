@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Graph edge label browser regressions</title>
+  <link rel="stylesheet" href="../ui/styles.css">
+  <link rel="stylesheet" href="../ui/views/graph.css">
+</head>
+<body>
+  <!-- Open this fixture in a browser with SVG text measurement. -->
+  <div id="content" style="height: 650px"></div>
+  <pre id="results">Running...</pre>
+  <script src="../ui/app.js"></script>
+  <script src="../ui/views/graph.js"></script>
+  <script>
+    const result = document.getElementById('results');
+    const failures = [];
+    let count = 0;
+
+    function check(name, fn) {
+      count++;
+      try { fn(); }
+      catch (error) { failures.push(name + ': ' + error.message); }
+    }
+
+    function assert(condition, message) {
+      if (!condition) throw new Error(message);
+    }
+
+    function render(end, ids, labels, reverse = false) {
+      const nodes = [{ id: ids[0], label: 'A', x: 200, y: 100 },
+        { id: ids[1], label: 'B', x: end[0], y: end[1] }];
+      const edges = labels.map((label, i) => ({
+        from: ids[i % 2], to: ids[1 - i % 2], label,
+      }));
+      currentState = { view: 'graph', data: { nodes, edges: reverse ? edges.reverse() : edges } };
+      graphState.selectedNodeId = null;
+      graphState.selectedEdge = null;
+      renderGraphView();
+      return [...document.querySelectorAll('.graph-edge-label')];
+    }
+
+    function assertNoOverlap(labels, expectedCount) {
+      assert(labels.length === expectedCount, 'Expected ' + expectedCount + ' labels');
+      const boxes = labels.map(label => label.getBoundingClientRect());
+      assert(boxes.every(box => box.width > 0 && box.height > 0), 'Missing rendered text bounds');
+      for (let i = 0; i < boxes.length; i++) {
+        for (let j = i + 1; j < boxes.length; j++) {
+          const a = boxes[i], b = boxes[j];
+          assert(a.right <= b.left || b.right <= a.left ||
+            a.bottom <= b.top || b.bottom <= a.top, 'Rendered text boxes intersect');
+        }
+      }
+    }
+
+    t = I18N.en;
+    check('horizontal request/response', () =>
+      assertNoOverlap(render([650, 100], ['a', 'b'], ['request', 'response']), 2));
+    check('vertical request/response', () =>
+      assertNoOverlap(render([200, 500], ['a', 'b'], ['request', 'response']), 2));
+    check('diagonal request/response', () =>
+      assertNoOverlap(render([600, 500], ['a', 'b'], ['request', 'response']), 2));
+    for (const reverse of [false, true]) {
+      check('mixed numeric/string IDs; reversed=' + reverse, () =>
+        assertNoOverlap(render([200, 500], [7, '7'], ['request', 'response'], reverse), 2));
+    }
+    check('unequal label widths', () =>
+      assertNoOverlap(render([200, 500], ['a', 'b'], ['x', 'a considerably wider response', 'done']), 3));
+    check('labels reflow after node moves', () => {
+      render([650, 100], ['a', 'b'], ['request', 'response']);
+      currentState.data.nodes[1].x = 200;
+      currentState.data.nodes[1].y = 500;
+      renderGraphEdges();
+      assertNoOverlap([...document.querySelectorAll('.graph-edge-label')], 2);
+    });
+
+    result.textContent = (count - failures.length) + '/' + count + ' passed' +
+      (failures.length ? '\n' + failures.join('\n') : '');
+    document.title = failures.length ? 'FAIL: graph labels' : 'PASS: graph labels';
+  </script>
+</body>
+</html>

@@ -255,7 +255,26 @@ let confirming = false; // guard against double-confirm via keyboard spam
 
 function handleConfirm() {
   if (confirming) return;
+  if (inputData?.view === 'plan') {
+    const active = document.activeElement;
+    if (active && active.isContentEditable && typeof active.blur === 'function') {
+      active.blur();
+    }
+    if (typeof normalizePlanSteps === 'function') {
+      normalizePlanSteps();
+    }
+  }
   confirming = true;
+
+  // A removal requested before confirmation is already part of the user's
+  // edit, even if its animation has not finished.
+  if (inputData?.view === 'plan') settlePendingPlanDeletions();
+
+  // Freeze the accepted plan at confirmation time (#29). View keyboard
+  // shortcuts still run during the 600ms success animation and can mutate
+  // currentState, so serializing later would leak those edits into the
+  // returned JSON. Serialize once, here.
+  const accepted = JSON.stringify(currentState);
 
   const overlay = document.createElement('div');
   overlay.className = 'done-overlay';
@@ -266,7 +285,7 @@ function handleConfirm() {
   document.body.appendChild(overlay);
 
   setTimeout(() => {
-    window.confirmResult(JSON.stringify(currentState));
+    window.confirmResult(accepted);
   }, 600);
 }
 
@@ -297,6 +316,13 @@ function isUserEditing() {
 function installKeyboardShortcuts() {
   document.addEventListener('keydown', (e) => {
     const editing = isUserEditing();
+
+    // IME composition (Chinese/Japanese input): key events during an active
+    // composition belong to the input method, not to AVC. Enter picks a
+    // candidate, Escape drops the composition, and Ctrl+Enter must not
+    // confirm the review mid-composition. keyCode 229 covers older engines
+    // that don't set isComposing (#41).
+    if (e.isComposing || e.keyCode === 229) return;
 
     if (e.key === 'Escape') {
       if (editing) {
