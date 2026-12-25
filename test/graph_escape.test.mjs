@@ -651,3 +651,18 @@ for (const key of ['Delete', 'Backspace']) {
     assert.deepEqual(graphIds(h), ['n1', 'n2']);
   });
 }
+
+test('graph: deleting a node in draw mode exits draw mode when fewer than two nodes remain', () => {
+  const h = createHarness('graph', true);
+  vm.runInContext('graphStartEdge()', h.context);
+  assert.equal(vm.runInContext('graphState.drawingEdge', h.context), true);
+  assert.equal(h.bodyClasses.has('graph-edge-mode'), true);
+  assert.equal(h.btnClasses.has('active'), true);
+
+  vm.runInContext("graphDeleteNode('n1')", h.context);
+  assert.equal(vm.runInContext('currentState.data.nodes.length', h.context), 1);
+  assert.equal(vm.runInContext('graphState.drawingEdge', h.context), false);
+  assert.equal(vm.runInContext('graphState.pendingEdgeStart', h.context), null);
+  assert.equal(h.bodyClasses.has('graph-edge-mode'), false);
+  assert.equal(h.btnClasses.has('active'), false);
+});

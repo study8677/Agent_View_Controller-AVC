@@ -403,6 +403,7 @@ function graphDeleteNode(id) {
     graphState.selectedNodeId = data.nodes[Math.min(idx, data.nodes.length - 1)]?.id || null;
   }
   if (graphState.pendingEdgeStart === id) graphState.pendingEdgeStart = null;
+  if (graphState.drawingEdge && data.nodes.length < 2) graphCancelEdgeMode();
   graphState.selectedEdge = null;
   renderGraphContent();
   updateInfo();
