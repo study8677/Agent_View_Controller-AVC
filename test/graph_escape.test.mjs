@@ -230,7 +230,7 @@ test('graph: Escape outside edge mode still cancels the review', () => {
   assert.equal(h.state.canceled, 1);
 });
 
-for (const target of ['graph-world', 'graph-edges-svg']) {
+for (const target of ['graph-world', 'graph-edges-svg', 'graph-nodes']) {
   for (const key of ['Delete', 'Backspace']) {
     test(`graph: ${target} click clears node selection before ${key}`, () => {
       const h = createHarness('graph');
