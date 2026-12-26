@@ -7,6 +7,30 @@ on:
     branches: [main]
 
 jobs:
+  headless:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - name: Vet and test without CGO
+        env:
+          CGO_ENABLED: '0'
+        run: |
+          go vet ./...
+          go test -v -cover ./...
+
+      - name: Test nowebview with the race detector
+        run: go test -race -tags nowebview ./...
+
+      - name: Run UI tests
+        run: node --test test/*.test.mjs
+
   test:
     # Only macOS is verified end-to-end today. Linux/Windows support
     # is unverified — see README for status.
@@ -17,7 +41,7 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@v5
         with:
-          go-version: '1.25'
+          go-version-file: go.mod
 
       - name: Cache Go modules
         uses: actions/cache@v4
