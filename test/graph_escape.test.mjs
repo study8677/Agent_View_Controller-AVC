@@ -516,6 +516,8 @@ function focusSyntheticEditor(h, index, text, className = 'step-label') {
       if (className === 'step-label') {
         h.context.__editText = this.textContent;
         vm.runInContext(`onStepEdit(${index}, __editText)`, h.context);
+      } else if (className === 'graph-node-label') {
+        graphBlurHandler(h, index).call(this);
       }
     },
   };
@@ -561,15 +563,15 @@ test('plan: ordinary editing and Escape still leave confirmation untouched', () 
   assert.equal(h.state.canceled, 0);
 });
 
-test('graph: Ctrl+Enter does not blur a graph editor', () => {
+test('graph: Ctrl+Enter commits the focused node label once before confirming', () => {
   const h = createHarness('graph', true);
-  const editor = focusSyntheticEditor(h, 0, 'graph edit', 'graph-label');
+  const editor = focusSyntheticEditor(h, 0, 'graph edit', 'graph-node-label');
   assert.equal(h.dispatchKey('Enter', { ctrlKey: true }).defaultPrevented, true);
-  assert.equal(editor.blurCalls, 0);
+  assert.equal(editor.blurCalls, 1);
   assert.equal(h.timers.length, 1);
   h.timers.shift()();
   assert.equal(h.state.results.length, 1);
-  assert.equal(h.state.results[0].data.nodes[0].label, 'Start');
+  assert.equal(h.state.results[0].data.nodes[0].label, 'graph edit');
 });
 
 function graphWithSelectedEdge(h) {

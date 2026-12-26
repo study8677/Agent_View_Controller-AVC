@@ -191,9 +191,9 @@ let currentState = null;
 // Three parallel registries — one for the render, one for the keyboard
 // handler, and one for the status-bar "info" line. Each is optional except
 // the render: a view without a key handler simply won't intercept anything.
-const VIEWS = {};
-const KEY_HANDLERS = {};
-const INFO_UPDATERS = {};
+const VIEWS = Object.create(null);
+const KEY_HANDLERS = Object.create(null);
+const INFO_UPDATERS = Object.create(null);
 
 function registerView(name, renderFn) {
   VIEWS[name] = renderFn;
@@ -232,17 +232,40 @@ async function init() {
 
     // Route to view
     renderView(inputData.view);
-
-    // Install global keyboard shortcuts
-    installKeyboardShortcuts();
   } catch (e) {
     showError(t.loadError, e.message);
+  }
+  installKeyboardShortcuts();
+}
+
+// Missing collections start empty. Never silently discard malformed input
+// and allow an empty replacement to be confirmed.
+function validateViewData(viewType) {
+  if (viewType !== 'plan' && viewType !== 'graph') return;
+  const isRecord = value => value !== null && typeof value === 'object' && !Array.isArray(value);
+  const data = currentState.data ?? {};
+  if (!isRecord(data)) throw new Error('Expected data to be an object');
+  for (const key of viewType === 'plan' ? ['steps'] : ['nodes', 'edges']) {
+    const items = data[key] ?? [];
+    if (!Array.isArray(items) || !items.every(isRecord)) {
+      throw new Error(`Expected data.${key} to be an array of objects`);
+    }
+  }
+  if (viewType === 'graph') {
+    const ids = new Set();
+    for (const { id } of data.nodes ?? []) {
+      if ((typeof id !== 'string' && !Number.isFinite(id)) || ids.has(id)) {
+        throw new Error('Expected unique string or numeric node IDs');
+      }
+      ids.add(id);
+    }
   }
 }
 
 function renderView(viewType) {
   const render = VIEWS[viewType];
   if (render) {
+    validateViewData(viewType);
     render();
     return;
   }
@@ -251,24 +274,44 @@ function renderView(viewType) {
 }
 
 // ===== Actions =====
-let confirming = false; // guard against double-confirm via keyboard spam
+let confirming = false; // Only the first confirm or cancel can reach the bridge.
+
+function commitLabelEdit(editor) {
+  const save = editor.onblur;
+  if (!save || document.hasFocus?.() !== false) {
+    editor.blur();
+    return;
+  }
+  // Background documents may suppress blur. Fall back only if the browser
+  // didn't run the inline save handler synchronously.
+  let saved = false;
+  editor.onblur = function (event) {
+    saved = true;
+    return save.call(this, event);
+  };
+  try {
+    editor.blur();
+  } finally {
+    editor.onblur = save;
+  }
+  if (!saved) save.call(editor);
+}
 
 function handleConfirm() {
-  if (confirming) return;
-  if (inputData?.view === 'plan') {
-    const active = document.activeElement;
-    if (active && active.isContentEditable && typeof active.blur === 'function') {
-      active.blur();
-    }
-    if (typeof normalizePlanSteps === 'function') {
-      normalizePlanSteps();
-    }
+  if (confirming || !currentState) return;
+  const active = document.activeElement;
+  const view = inputData?.view;
+  if (active?.isContentEditable && (view === 'plan' ||
+      (view === 'graph' && active.classList?.contains('graph-node-label')))) {
+    commitLabelEdit(active);
   }
   confirming = true;
-
-  // A removal requested before confirmation is already part of the user's
-  // edit, even if its animation has not finished.
-  if (inputData?.view === 'plan') settlePendingPlanDeletions();
+  if (view === 'graph') freezeGraph();
+  if (view === 'plan') {
+    // Resolve animated removals before assigning index-based fallback labels.
+    settlePendingPlanDeletions();
+    normalizePlanSteps();
+  }
 
   // Freeze the accepted plan at confirmation time (#29). View keyboard
   // shortcuts still run during the 600ms success animation and can mutate
@@ -291,6 +334,7 @@ function handleConfirm() {
 
 function handleCancel() {
   if (confirming) return;
+  confirming = true;
   window.cancelAction();
 }
 
@@ -315,14 +359,18 @@ function isUserEditing() {
 
 function installKeyboardShortcuts() {
   document.addEventListener('keydown', (e) => {
-    const editing = isUserEditing();
-
     // IME composition (Chinese/Japanese input): key events during an active
     // composition belong to the input method, not to AVC. Enter picks a
     // candidate, Escape drops the composition, and Ctrl+Enter must not
     // confirm the review mid-composition. keyCode 229 covers older engines
     // that don't set isComposing (#41).
     if (e.isComposing || e.keyCode === 229) return;
+    if (!currentState) {
+      if (e.key === 'Escape') handleCancel();
+      return;
+    }
+    if (confirming && inputData?.view === 'graph') return;
+    const editing = isUserEditing();
 
     if (e.key === 'Escape') {
       if (editing) {
@@ -340,13 +388,6 @@ function installKeyboardShortcuts() {
     // Cmd/Ctrl+Enter always confirms — wins over any per-view handler.
     if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
       e.preventDefault();
-      // Plan labels commit on blur. Finish the active edit before confirming,
-      // without relying on the confirmation overlay to move focus.
-      const activeEl = document.activeElement;
-      if (!confirming && inputData?.view === 'plan' && activeEl?.isContentEditable
-          && activeEl.classList?.contains('step-label')) {
-        activeEl.blur();
-      }
       handleConfirm();
       return;
     }
@@ -386,9 +427,8 @@ function installKeyboardShortcuts() {
 
 // ===== Utilities =====
 function escHtml(s) {
-  const div = document.createElement('div');
-  div.textContent = s;
-  return div.innerHTML;
+  return String(s).replaceAll('&', '&amp;').replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;').replaceAll('"', '&quot;').replaceAll("'", '&#39;');
 }
 
 function selectAll(el) {
@@ -400,6 +440,8 @@ function selectAll(el) {
 }
 
 function showError(title, detail) {
+  currentState = null;
+  document.getElementById('btn-confirm').disabled = true;
   document.getElementById('content').innerHTML = `
     <div class="error-view">
       <div class="icon">⚠️</div>

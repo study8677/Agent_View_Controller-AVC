@@ -61,7 +61,8 @@ function renderPlanView() {
   steps.forEach((step, i) => {
     const skippedCls = step.skipped ? ' skipped' : '';
     const focusedCls = i === focusedIndex ? ' focused' : '';
-    const statusCls = step.status || 'pending';
+    const status = typeof step.status === 'string' && step.status ? step.status : 'pending';
+    const statusCls = ['pending', 'active', 'done'].includes(status) ? status : '';
     html += `
       <li class="step-item${skippedCls}${focusedCls}" draggable="true" data-index="${i}"
           onmousedown="setFocusedIndex(${i})"
@@ -75,7 +76,7 @@ function renderPlanView() {
                 onfocus="setFocusedIndex(${i})"
                 onblur="onStepEdit(${i}, this.textContent)">${escHtml(getStepDisplayLabel(step, i))}</span>
         </div>
-        <span class="step-status ${statusCls}">${statusCls}</span>
+        <span class="step-status ${statusCls}">${escHtml(status)}</span>
         <div class="step-actions">
           <button class="step-btn skip-btn" title="${step.skipped ? t.restore : t.skip}" onclick="toggleSkip(${i})">
             ${step.skipped ? '↩' : '⏭'}
@@ -148,6 +149,8 @@ function settlePendingPlanDeletions() {
 }
 
 function addStep() {
+  currentState.data ??= {};
+  currentState.data.steps ??= [];
   const steps = currentState.data.steps;
   // Raw JSON may contain named IDs. Reserve numeric IDs and numeric strings
   // without letting a nonnumeric ID poison the next number with NaN.
