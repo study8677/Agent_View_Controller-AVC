@@ -352,7 +352,7 @@ test('graph: label editor stops Escape and ordinary Enter from propagating after
       __state.submittedLabel = currentState.data.nodes[0].label;
     };
   `, h.context);
-  const onblur = graphBlurHandler(h);
+  const onblur = graphNodeHandler(h, 'onblur');
   const labelEl = {
     tagName: 'SPAN',
     isContentEditable: true,
@@ -420,15 +420,70 @@ test('graph: label editor stops Escape and ordinary Enter from propagating after
   }
 });
 
-function graphBlurHandler(h, index = 0) {
+function graphNodeHandler(h, attribute, index = 0) {
   const markup = vm.runInContext(
     "renderGraphNodes(); document.getElementById('graph-nodes').innerHTML",
     h.context,
   );
-  const match = [...markup.matchAll(/onblur="([^"]+)"/g)][index];
-  assert.ok(match, 'rendered graph label has a blur handler');
-  return vm.runInContext(`(function () { ${match[1]} })`, h.context);
+  const match = [...markup.matchAll(new RegExp(`${attribute}="([^"]+)"`, 'g'))][index];
+  assert.ok(match, `rendered graph node has an ${attribute} handler`);
+  return vm.runInContext(`(function (event) { ${match[1]} })`, h.context);
 }
+
+function pressGraphNode(h, index) {
+  const press = graphNodeHandler(h, 'onmousedown', index);
+  press({
+    button: 0, clientX: 300, clientY: 100,
+    target: h.document.getElementById('graph-nodes'),
+    preventDefault() {},
+  });
+}
+
+for (const id of [0, 7]) {
+  test(`graph: dragging numeric ${id} leaves the matching string ID in place`, () => {
+    const h = createHarness('graph', true);
+    h.document.getElementById('graph-world').getBoundingClientRect = () => ({ left: 0, top: 0 });
+    vm.runInContext(`
+      currentState.data.nodes[0].id = '${id}';
+      currentState.data.nodes[1].id = ${id};
+      renderGraphEdges = () => {};
+    `, h.context);
+    pressGraphNode(h, 1);
+    assert.equal(vm.runInContext('graphState.selectedNodeId', h.context), id);
+    vm.runInContext(`
+      graphOnMouseMove({ clientX: 340, clientY: 120 });
+      graphOnMouseUp();
+      handleConfirm();
+    `, h.context);
+    h.timers.shift()();
+    assert.deepEqual(h.state.results[0].data.nodes.map(n => [n.id, n.x, n.y]), [
+      [String(id), 100, 100], [id, 340, 120],
+    ]);
+  });
+}
+
+test('graph: an edge from numeric zero to string zero keeps both endpoint types', () => {
+  const h = createHarness('graph', true);
+  vm.runInContext(`
+    currentState.data.nodes[0].id = 0;
+    currentState.data.nodes[1].id = '0';
+    graphStartEdge();
+  `, h.context);
+  pressGraphNode(h, 0);
+  const hint = h.document.getElementById('graph-mode-hint');
+  assert.equal(hint.textContent, vm.runInContext('t.graphPickSecondNode', h.context));
+  pressGraphNode(h, 1);
+  vm.runInContext('handleConfirm()', h.context);
+  h.timers.shift()();
+  assert.deepEqual(h.state.results[0].data.edges, [{ from: 0, to: '0' }]);
+});
+
+test('graph: deleting the selected node can move focus to numeric zero', () => {
+  const h = createHarness('graph');
+  vm.runInContext("currentState.data.nodes[1].id = 0; graphFocusNode('n1')", h.context);
+  h.dispatchKey('Delete');
+  assert.equal(vm.runInContext('graphState.selectedNodeId', h.context), 0);
+});
 
 for (const [id, neighbor, text, expected] of [
   [7, 'other', 'After', 'After'],
@@ -448,7 +503,7 @@ for (const [id, neighbor, text, expected] of [
     `, h.context);
 
     const editor = { textContent: text };
-    graphBlurHandler(h, 1).call(editor);
+    graphNodeHandler(h, 'onblur', 1).call(editor);
     vm.runInContext('handleConfirm()', h.context);
     h.timers.shift()();
 
@@ -472,7 +527,7 @@ for (const [label, expected] of [
       graphState.selectedNodeId = 'n1';
       renderGraphEdges = () => { __state.edgeDraws = (__state.edgeDraws || 0) + 1; };
     `, h.context);
-    const onblur = graphBlurHandler(h);
+    const onblur = graphNodeHandler(h, 'onblur');
     const labelEl = { textContent: label, isContentEditable: true };
     const nextFocus = { tagName: 'BUTTON', isContentEditable: false };
     h.document.activeElement = nextFocus;
