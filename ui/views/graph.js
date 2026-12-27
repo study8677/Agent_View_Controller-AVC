@@ -110,19 +110,19 @@ function renderGraphNodes() {
     const typeCls = GRAPH_KNOWN_TYPES.has(n.type) ? n.type : 'default';
     const selectedCls = n.id === graphState.selectedNodeId ? ' selected' : '';
     const pendingCls = n.id === graphState.pendingEdgeStart ? ' pending-edge' : '';
-    // Label edits must distinguish numeric IDs (including 0) from their string twins.
-    const labelId = typeof n.id === 'number' ? n.id : `'${jsId(n.id)}'`;
+    // All node handlers must distinguish numeric IDs (including 0) from their string twins.
+    const nodeId = typeof n.id === 'number' ? n.id : `'${jsId(n.id)}'`;
     html += `
       <div class="graph-node type-${typeCls}${selectedCls}${pendingCls}"
            data-node-id="${escHtml(n.id)}"
            data-node-id-type="${typeof n.id}"
            style="left:${n.x - half}px;top:${n.y - halfH}px;
                   width:${GRAPH_NODE.width}px;height:${GRAPH_NODE.height}px;"
-           onmousedown="graphNodeMouseDown(event, '${jsId(n.id)}')"
-           ondblclick="graphEditNodeLabel(${labelId})">
+           onmousedown="graphNodeMouseDown(event, ${nodeId})"
+           ondblclick="graphEditNodeLabel(${nodeId})">
         <span class="graph-node-label"
               contenteditable="${readonly ? 'false' : 'true'}"
-              onblur="graphSaveNodeLabel(${labelId}, this)"
+              onblur="graphSaveNodeLabel(${nodeId}, this)"
               onkeydown="graphLabelKey(event)">${escHtml(n.label || n.id)}</span>
         <span class="graph-node-type">${escHtml(n.type || 'node')}</span>
       </div>`;
@@ -384,10 +384,12 @@ function graphSaveNodeLabel(id, labelEl) {
   renderGraphEdges();
 }
 
+function graphNodeSelector(id) {
+  return `.graph-node[data-node-id="${cssId(id)}"][data-node-id-type="${typeof id}"]`;
+}
+
 function graphEditNodeLabel(id) {
-  const el = document.querySelector(
-    `.graph-node[data-node-id="${cssId(id)}"][data-node-id-type="${typeof id}"] .graph-node-label`,
-  );
+  const el = document.querySelector(`${graphNodeSelector(id)} .graph-node-label`);
   if (!el) return;
   el.focus();
   selectAll(el);
@@ -400,7 +402,7 @@ function graphDeleteNode(id) {
   data.nodes.splice(idx, 1);
   data.edges = data.edges.filter((e) => e.from !== id && e.to !== id);
   if (graphState.selectedNodeId === id) {
-    graphState.selectedNodeId = data.nodes[Math.min(idx, data.nodes.length - 1)]?.id || null;
+    graphState.selectedNodeId = data.nodes[Math.min(idx, data.nodes.length - 1)]?.id ?? null;
   }
   if (graphState.pendingEdgeStart === id) graphState.pendingEdgeStart = null;
   if (graphState.drawingEdge && data.nodes.length < 2) graphCancelEdgeMode();
@@ -469,7 +471,7 @@ function graphCancelEdgeMode() {
 // instead of starting a drag. Returns true when consumed.
 function graphHandleEdgeModeClick(nodeId) {
   if (!graphState.drawingEdge) return false;
-  if (!graphState.pendingEdgeStart) {
+  if (graphState.pendingEdgeStart == null) {
     graphState.pendingEdgeStart = nodeId;
     updateGraphModeHint();
     renderGraphContent();
@@ -495,7 +497,7 @@ function updateGraphModeHint() {
     hint.textContent = '';
     return;
   }
-  hint.textContent = graphState.pendingEdgeStart
+  hint.textContent = graphState.pendingEdgeStart != null
     ? t.graphPickSecondNode
     : t.graphPickFirstNode;
 }
@@ -536,7 +538,7 @@ function graphNodeMouseDown(event, nodeId) {
 
 function graphOnMouseMove(event) {
   const id = graphState.draggingNodeId;
-  if (!id) return;
+  if (id == null) return;
   const node = currentState.data.nodes.find((n) => n.id === id);
   if (!node) return;
   const world = document.getElementById('graph-world');
@@ -554,7 +556,7 @@ function graphOnMouseMove(event) {
 
   // Hot path — avoid full re-render. Just move the dragged node DOM and
   // redraw edges (cheap because edges are SVG primitives).
-  const div = document.querySelector(`.graph-node[data-node-id="${cssId(id)}"]`);
+  const div = document.querySelector(graphNodeSelector(id));
   if (div) {
     div.style.left = nx - halfW + 'px';
     div.style.top = ny - halfH + 'px';
