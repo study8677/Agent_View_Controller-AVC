@@ -631,7 +631,7 @@ function handleGraphKey(e) {
     const curIdx = nodes.findIndex((n) => n.id === graphState.selectedNodeId);
     let next;
     if (curIdx === -1) {
-      next = 0;
+      next = e.shiftKey ? nodes.length - 1 : 0;
     } else {
       next = e.shiftKey
         ? (curIdx - 1 + nodes.length) % nodes.length

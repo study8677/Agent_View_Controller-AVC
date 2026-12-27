@@ -230,6 +230,26 @@ test('graph: Escape outside edge mode still cancels the review', () => {
   assert.equal(h.state.canceled, 1);
 });
 
+for (const [shiftKey, order] of [
+  [false, ['n1', 'n2', 'n3', 'n1']],
+  [true, ['n3', 'n2', 'n1', 'n3']],
+]) {
+  test(`graph: ${shiftKey ? 'Shift+Tab' : 'Tab'} enters and cycles nodes after deselection`, () => {
+    const h = createHarness('graph');
+    vm.runInContext(`
+      currentState.data.nodes.push({ id: 'n3', label: 'Third', x: 500, y: 100 });
+      graphFocusNode('n2');
+      graphViewportClick({ target: { id: 'graph-world' } });
+    `, h.context);
+    assert.equal(vm.runInContext('graphState.selectedNodeId', h.context), null);
+
+    for (const id of order) {
+      assert.equal(h.dispatchKey('Tab', { shiftKey }).defaultPrevented, true);
+      assert.equal(vm.runInContext('graphState.selectedNodeId', h.context), id);
+    }
+  });
+}
+
 for (const target of ['graph-world', 'graph-edges-svg', 'graph-nodes']) {
   for (const key of ['Delete', 'Backspace']) {
     test(`graph: ${target} click clears node selection before ${key}`, () => {
