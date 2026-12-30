@@ -118,8 +118,14 @@ function onStepEdit(index, text) {
 function toggleSkip(index) {
   const steps = currentState.data.steps;
   if (steps[index]) {
+    const currentBtn = document.querySelector(`.step-item[data-index="${index}"] .skip-btn`);
+    const restoreSkipFocus = Boolean(currentBtn && document.activeElement === currentBtn);
     steps[index].skipped = !steps[index].skipped;
     renderPlanView();
+    if (restoreSkipFocus) {
+      const nextBtn = document.querySelector(`.step-item[data-index="${index}"] .skip-btn`);
+      if (nextBtn && typeof nextBtn.focus === 'function') nextBtn.focus();
+    }
   }
 }
 

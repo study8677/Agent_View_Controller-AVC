@@ -8,12 +8,15 @@ const source = fs.readFileSync(new URL('../ui/views/plan.js', import.meta.url), 
 function createHarness(labels) {
   const steps = labels.map((label, i) => ({ id: i + 1, label, status: 'pending' }));
   let rows = [];
+  let skipButtons = [];
+  let activeElement = null;
   let edited = null;
   let renders = 0;
   const scrolled = [];
   const container = {
     set innerHTML(html) {
       renders++;
+      activeElement = null;
       rows = Array.from(html.matchAll(/<li class="([^"]+)" draggable="true" data-index="(\d+)"/g),
         ([, classes, index]) => {
           const flags = new Set(classes.split(' '));
@@ -26,17 +29,28 @@ function createHarness(labels) {
             scrollIntoView() { scrolled.push(Number(index)); },
           };
         });
+      skipButtons = rows.map(row => {
+        const idx = Number(row.dataset.index);
+        const btn = {
+          dataset: { index: String(idx) },
+          focus() { activeElement = btn; },
+        };
+        return btn;
+      });
     },
   };
   const context = vm.createContext({
     currentState: { editable: true, data: { steps } },
     document: {
+      get activeElement() { return activeElement; },
+      set activeElement(el) { activeElement = el; },
       getElementById: () => container,
       querySelectorAll: () => rows,
       querySelector(selector) {
         const match = selector.match(/data-index="(\d+)"/);
         if (!match) return null;
         const index = Number(match[1]);
+        if (selector.includes('.skip-btn')) return skipButtons[index] || null;
         if (selector.includes('.step-label')) return { focus() { edited = index; } };
         return rows[index];
       },
@@ -54,10 +68,14 @@ function createHarness(labels) {
   return {
     steps, scrolled,
     get rows() { return rows; },
+    get skipButtons() { return skipButtons; },
+    get activeElement() { return activeElement; },
     get renders() { return renders; },
     get edited() { return edited; },
     focused: () => rows.filter(row => row.classList.contains('focused')).map(row => Number(row.dataset.index)),
     select: i => vm.runInContext('setFocusedIndex(' + i + ')', context),
+    focusSkipButton: i => skipButtons[i].focus(),
+    toggleSkip: i => vm.runInContext('toggleSkip(' + i + ')', context),
     press(key, options = {}) {
       const event = { key, altKey: false, metaKey: false, ctrlKey: false, shiftKey: false, ...options,
         preventDefault() {} };
@@ -187,4 +205,38 @@ test('clearing label- or name-based steps normalizes visible text and confirmed 
     { id: 30, label: 'Step 3', status: 'pending', skipped: true },
     { id: 40, label: 'Ship', name: 'legacy', status: 'pending' },
   ]);
+});
+
+test('skip button retains focus across redraws without affecting highlighted row', () => {
+  const h = createHarness(['A', 'B']);
+  // Highlight row 1, then focus row 0's skip button.
+  h.press('ArrowDown');
+  assert.deepEqual(h.focused(), [1]);
+  h.focusSkipButton(0);
+  const firstBtnBefore = h.skipButtons[0];
+  assert.equal(h.activeElement, firstBtnBefore);
+
+  // First activation toggles row 0 and moves focus to the newly rendered button for row 0.
+  h.toggleSkip(0);
+  assert.equal(h.steps[0].skipped, true);
+  assert.equal(h.steps[1].skipped, undefined);
+  assert.notEqual(h.skipButtons[0], firstBtnBefore);
+  assert.equal(h.activeElement, h.skipButtons[0]);
+
+  // Second consecutive activation restores row 0 and keeps row 1 untouched.
+  const firstBtnMid = h.skipButtons[0];
+  h.toggleSkip(0);
+  assert.equal(h.steps[0].skipped, false);
+  assert.equal(h.steps[1].skipped, undefined);
+  assert.notEqual(h.skipButtons[0], firstBtnMid);
+  assert.equal(h.activeElement, h.skipButtons[0]);
+});
+
+test('toggling skip via highlighted-row Space does not steal focus onto the skip button', () => {
+  const h = createHarness(['A', 'B']);
+  h.press('ArrowDown');
+  assert.equal(h.activeElement, null);
+  h.press(' ');
+  assert.equal(h.steps[1].skipped, true);
+  assert.equal(h.activeElement, null);
 });
