@@ -30,6 +30,7 @@ const GRAPH_KNOWN_TYPES = new Set(['service', 'gateway', 'database', 'external',
 const graphState = {
   selectedNodeId: null,     // focus / arrow-key selection
   selectedEdge: null,       // { from, to } or null
+  pendingLabelEdit: null,   // new node object awaiting its delayed editor
   pendingEdgeStart: null,   // node id, set while in "+ Edge" mode after first pick
   drawingEdge: false,       // true between toolbar click and first node pick
   draggingNodeId: null,
@@ -364,12 +365,22 @@ function graphAddNode() {
   const nodes = currentState.data.nodes;
   const id = freshNodeId(nodes);
   const { x, y } = findEmptyPosition(nodes);
-  nodes.push({ id, label: t.graphNewNode, type: 'default', x, y });
+  const node = { id, label: t.graphNewNode, type: 'default', x, y };
+  nodes.push(node);
   graphState.selectedNodeId = id;
   graphState.selectedEdge = null;
   renderGraphContent();
   updateInfo();
-  setTimeout(() => graphEditNodeLabel(id), 30);
+  graphState.pendingLabelEdit = node;
+  setTimeout(() => {
+    // A newer selection or addition supersedes this timer. Compare the node
+    // object too, since a deleted node's ID can be reused by another addition.
+    if (graphState.pendingLabelEdit !== node) return;
+    graphState.pendingLabelEdit = null;
+    if (graphState.selectedNodeId === id && currentState.data?.nodes?.includes(node)) {
+      graphEditNodeLabel(id);
+    }
+  }, 30);
 }
 
 function graphSaveNodeLabel(id, labelEl) {
@@ -389,6 +400,7 @@ function graphNodeSelector(id) {
 }
 
 function graphEditNodeLabel(id) {
+  graphState.pendingLabelEdit = null;
   const el = document.querySelector(`${graphNodeSelector(id)} .graph-node-label`);
   if (!el) return;
   el.focus();
@@ -399,6 +411,7 @@ function graphDeleteNode(id) {
   const data = currentState.data;
   const idx = data.nodes.findIndex((n) => n.id === id);
   if (idx === -1) return;
+  if (graphState.pendingLabelEdit === data.nodes[idx]) graphState.pendingLabelEdit = null;
   data.nodes.splice(idx, 1);
   data.edges = data.edges.filter((e) => e.from !== id && e.to !== id);
   if (graphState.selectedNodeId === id) {
@@ -421,6 +434,7 @@ function graphDeleteEdge(idx) {
 // ===== Selection =====
 
 function graphFocusNode(id) {
+  graphState.pendingLabelEdit = null;
   graphState.selectedNodeId = id;
   graphState.selectedEdge = null;
   renderGraphContent();
@@ -429,6 +443,7 @@ function graphFocusNode(id) {
 function graphSelectEdge(idx) {
   const e = currentState.data.edges[idx];
   if (!e) return;
+  graphState.pendingLabelEdit = null;
   graphState.selectedEdge = { from: e.from, to: e.to, idx };
   graphState.selectedNodeId = null;
   renderGraphContent();
@@ -438,6 +453,7 @@ function graphSelectEdge(idx) {
 function graphViewportClick(event) {
   const { id } = event.target;
   if (id !== 'graph-world' && id !== 'graph-edges-svg' && id !== 'graph-nodes') return;
+  graphState.pendingLabelEdit = null;
   graphCancelEdgeMode();
   graphState.selectedNodeId = null;
   graphState.selectedEdge = null;
@@ -450,6 +466,7 @@ function graphStartEdge() {
   if (currentState.data.nodes.length < 2) {
     return; // nothing meaningful to connect
   }
+  graphState.pendingLabelEdit = null;
   graphState.drawingEdge = true;
   graphState.pendingEdgeStart = null;
   updateGraphModeHint();
@@ -509,6 +526,7 @@ function graphNodeMouseDown(event, nodeId) {
 
   // Edit mode: clicking on the editable label should NOT trigger a drag.
   if (event.target.classList.contains('graph-node-label') && event.target.isContentEditable) {
+    graphState.pendingLabelEdit = null;
     return;
   }
 
