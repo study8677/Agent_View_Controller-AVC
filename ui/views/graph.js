@@ -31,6 +31,7 @@ const graphState = {
   frozen: false,
   selectedNodeId: null,     // focus / arrow-key selection
   selectedEdge: null,       // { from, to } or null
+  pendingLabelEdit: null,   // new node object awaiting its delayed editor
   pendingEdgeStart: null,   // node id, set while in "+ Edge" mode after first pick
   drawingEdge: false,       // true between toolbar click and first node pick
   draggingNodeId: null,
@@ -367,6 +368,7 @@ function findEmptyPosition(nodes) {
 
 function freezeGraph() {
   graphState.frozen = true;
+  graphState.pendingLabelEdit = null;
   if (graphState.draggingNodeId != null) graphOnMouseUp();
   const content = document.getElementById('content');
   if (content) content.inert = true;
@@ -387,8 +389,15 @@ function graphAddNode() {
   graphState.selectedEdge = null;
   renderGraphContent();
   updateInfo();
+  graphState.pendingLabelEdit = node;
   setTimeout(() => {
-    if (graphState.selectedNodeId === id && nodes.includes(node)) graphEditNodeLabel(id);
+    // A newer selection or addition supersedes this timer. Compare the node
+    // object too, since a deleted node's ID can be reused by another addition.
+    if (graphState.pendingLabelEdit !== node) return;
+    graphState.pendingLabelEdit = null;
+    if (graphState.selectedNodeId === id && currentState.data?.nodes?.includes(node)) {
+      graphEditNodeLabel(id);
+    }
   }, 30);
 }
 
@@ -406,6 +415,7 @@ function graphSaveNodeLabel(id, labelEl) {
 
 function graphEditNodeLabel(id) {
   if (!graphCanEdit()) return;
+  graphState.pendingLabelEdit = null;
   const index = currentState.data.nodes.findIndex(n => n.id === id);
   if (index < 0) return;
   const el = document.querySelector(`.graph-node[data-node-index="${index}"] .graph-node-label`);
@@ -420,6 +430,7 @@ function graphDeleteNode(id) {
   const idx = data.nodes.findIndex((n) => n.id === id);
   if (idx === -1) return;
   if (graphState.draggingNodeId === id) graphOnMouseUp();
+  if (graphState.pendingLabelEdit === data.nodes[idx]) graphState.pendingLabelEdit = null;
   data.nodes.splice(idx, 1);
   data.edges = data.edges.filter((e) => e.from !== id && e.to !== id);
   if (graphState.selectedNodeId === id) {
@@ -444,7 +455,9 @@ function graphDeleteEdge(idx) {
 // ===== Selection =====
 
 function graphFocusNode(id) {
-  if (graphState.frozen || graphState.selectedNodeId === id) return;
+  if (graphState.frozen) return;
+  graphState.pendingLabelEdit = null;
+  if (graphState.selectedNodeId === id) return;
   graphState.selectedNodeId = id;
   if (graphState.selectedEdge) {
     graphState.selectedEdge = null;
@@ -462,6 +475,7 @@ function graphSelectEdge(idx) {
   const e = currentState.data.edges[idx];
   if (!e) return;
   if (graphState.drawingEdge) graphCancelEdgeMode();
+  graphState.pendingLabelEdit = null;
   graphState.selectedEdge = { from: e.from, to: e.to, idx };
   graphState.selectedNodeId = null;
   renderGraphContent();
@@ -470,7 +484,9 @@ function graphSelectEdge(idx) {
 // Background click → deselect everything and cancel pending edge.
 function graphViewportClick(event) {
   if (graphState.frozen) return;
-  if (event.target.id !== 'graph-world' && event.target.id !== 'graph-edges-svg') return;
+  const { id } = event.target;
+  if (id !== 'graph-world' && id !== 'graph-edges-svg' && id !== 'graph-nodes') return;
+  graphState.pendingLabelEdit = null;
   graphCancelEdgeMode();
   graphState.selectedNodeId = null;
   graphState.selectedEdge = null;
@@ -483,6 +499,7 @@ function graphStartEdge() {
   if (!graphCanEdit() || currentState.data.nodes.length < 2) {
     return; // nothing meaningful to connect
   }
+  graphState.pendingLabelEdit = null;
   graphState.drawingEdge = true;
   if (graphState.pendingEdgeStart != null) {
     graphState.pendingEdgeStart = null;
@@ -545,6 +562,7 @@ function updateGraphModeHint() {
 
 function graphNodeMouseDown(event, nodeId) {
   if (graphState.frozen || event.button !== 0) return;
+  graphState.pendingLabelEdit = null;
   if (!graphCanEdit()) {
     graphFocusNode(nodeId);
     return;
@@ -677,7 +695,7 @@ function handleGraphKey(e) {
     const curIdx = nodes.findIndex((n) => n.id === graphState.selectedNodeId);
     let next;
     if (curIdx === -1) {
-      next = 0;
+      next = e.shiftKey ? nodes.length - 1 : 0;
     } else {
       next = e.shiftKey
         ? (curIdx - 1 + nodes.length) % nodes.length
