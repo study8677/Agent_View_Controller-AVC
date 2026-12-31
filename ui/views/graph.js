@@ -125,6 +125,7 @@ function renderGraphNodes() {
            ondblclick="graphEditNodeLabel(${nodeId})">
         <span class="graph-node-label"
               contenteditable="${readonly ? 'false' : 'true'}"
+              onfocus="graphFocusNode(${nodeId})"
               onblur="graphSaveNodeLabel(${nodeId}, this)"
               onkeydown="graphLabelKey(event)">${escHtml(n.label || n.id)}</span>
         <span class="graph-node-type">${escHtml(n.type || 'node')}</span>
@@ -371,8 +372,12 @@ function freezeGraph() {
   if (content) content.inert = true;
 }
 
+function graphCanEdit() {
+  return !graphState.frozen && currentState.editable !== false;
+}
+
 function graphAddNode() {
-  if (graphState.frozen) return;
+  if (!graphCanEdit()) return;
   const nodes = currentState.data.nodes;
   const id = freshNodeId(nodes);
   const { x, y } = findEmptyPosition(nodes);
@@ -388,20 +393,19 @@ function graphAddNode() {
 }
 
 function graphSaveNodeLabel(id, labelEl) {
-  if (graphState.frozen) return;
+  if (!graphCanEdit()) return;
   const node = currentState.data.nodes.find((n) => n.id === id);
   if (!node) return;
   const trimmed = (labelEl.textContent || '').trim();
   node.label = trimmed || node.id;
-  // Keep the editor in sync without replacing nodes or moving focus.
+  // Keep the editor in sync without replacing nodes or edges. Replacing
+  // the SVG on blur can remove a click target between mousedown and click.
   if (labelEl.textContent !== node.label) labelEl.textContent = node.label;
   updateInfo();
-  // Re-render edges only — the label is already updated in place.
-  renderGraphEdges();
 }
 
 function graphEditNodeLabel(id) {
-  if (graphState.frozen) return;
+  if (!graphCanEdit()) return;
   const index = currentState.data.nodes.findIndex(n => n.id === id);
   if (index < 0) return;
   const el = document.querySelector(`.graph-node[data-node-index="${index}"] .graph-node-label`);
@@ -411,7 +415,7 @@ function graphEditNodeLabel(id) {
 }
 
 function graphDeleteNode(id) {
-  if (graphState.frozen) return;
+  if (!graphCanEdit()) return;
   const data = currentState.data;
   const idx = data.nodes.findIndex((n) => n.id === id);
   if (idx === -1) return;
@@ -430,7 +434,7 @@ function graphDeleteNode(id) {
 }
 
 function graphDeleteEdge(idx) {
-  if (graphState.frozen) return;
+  if (!graphCanEdit()) return;
   currentState.data.edges.splice(idx, 1);
   graphState.selectedEdge = null;
   renderGraphContent();
@@ -440,9 +444,17 @@ function graphDeleteEdge(idx) {
 // ===== Selection =====
 
 function graphFocusNode(id) {
+  if (graphState.frozen || graphState.selectedNodeId === id) return;
   graphState.selectedNodeId = id;
-  graphState.selectedEdge = null;
-  renderGraphContent();
+  if (graphState.selectedEdge) {
+    graphState.selectedEdge = null;
+    renderGraphEdges();
+  }
+  // Keep the focused editor and the target of a double-click mounted.
+  const nodes = currentState.data.nodes;
+  document.querySelectorAll('.graph-node').forEach((el, index) => {
+    el.classList.toggle('selected', nodes[index].id === id);
+  });
 }
 
 function graphSelectEdge(idx) {
@@ -460,6 +472,7 @@ function graphViewportClick(event) {
   if (graphState.frozen) return;
   if (event.target.id !== 'graph-world' && event.target.id !== 'graph-edges-svg') return;
   graphCancelEdgeMode();
+  graphState.selectedNodeId = null;
   graphState.selectedEdge = null;
   renderGraphContent();
 }
@@ -467,7 +480,7 @@ function graphViewportClick(event) {
 // ===== "+ Edge" mode =====
 
 function graphStartEdge() {
-  if (graphState.frozen || currentState.data.nodes.length < 2) {
+  if (!graphCanEdit() || currentState.data.nodes.length < 2) {
     return; // nothing meaningful to connect
   }
   graphState.drawingEdge = true;
@@ -493,7 +506,7 @@ function graphCancelEdgeMode() {
 // Called from node mousedown; if we're in edge-draw mode we hijack the click
 // instead of starting a drag. Returns true when consumed.
 function graphHandleEdgeModeClick(nodeId) {
-  if (graphState.frozen || !graphState.drawingEdge) return false;
+  if (!graphCanEdit() || !graphState.drawingEdge) return false;
   const { nodes, edges } = currentState.data;
   if (!nodes.some(n => n.id === nodeId)) return true;
   if (graphState.pendingEdgeStart == null) {
@@ -532,6 +545,10 @@ function updateGraphModeHint() {
 
 function graphNodeMouseDown(event, nodeId) {
   if (graphState.frozen || event.button !== 0) return;
+  if (!graphCanEdit()) {
+    graphFocusNode(nodeId);
+    return;
+  }
 
   // Edge mode must also work over the editable part of the node.
   if (!graphState.drawingEdge && event.target.isContentEditable) return;
@@ -622,6 +639,7 @@ function graphLabelKey(e) {
 // ===== Keyboard handler (dispatched from app.js) =====
 // Returns true if the key was consumed.
 function handleGraphKey(e) {
+  if (graphState.frozen || (currentState.editable === false && e.key !== 'Tab')) return false;
   // Esc cancels pending edge mode without deselecting everything.
   if (e.key === 'Escape' && graphState.drawingEdge) {
     e.preventDefault();

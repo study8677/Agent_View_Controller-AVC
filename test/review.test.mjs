@@ -31,7 +31,7 @@ async function review(input) {
   }
   const document = {
     body: element('body'), documentElement: {}, activeElement: element('body'),
-    getElementById: element, querySelector: element, createElement: () => ({}),
+    getElementById: element, querySelector: element, querySelectorAll: () => [], createElement: () => ({}),
     createElementNS: (_, tagName) => ({ tagName, dataset: {}, setAttribute() {}, addEventListener() {} }),
     createRange: () => ({ selectNodeContents() {} }),
     addEventListener(type, fn) { listeners.set(type, fn); },
@@ -120,9 +120,13 @@ for (const [name, input] of [
   ['invalid data', { view: 'plan', data: [] }],
   ['non-array steps', { view: 'plan', data: { steps: 'x' } }],
   ['null step', { view: 'plan', data: { steps: [null] } }],
+  ['non-text step', { view: 'plan', data: { steps: [{ label: ['one', 'two'] }] } }],
+  ['string skip flag', { view: 'plan', data: { steps: [{ name: 'one', skipped: 'false' }] } }],
   ['non-array nodes', { view: 'graph', data: { nodes: {} } }],
   ['non-array edges', { view: 'graph', data: { edges: 7 } }],
   ['null edge', { view: 'graph', data: { edges: [null] } }],
+  ['missing endpoint', { view: 'graph', data: { nodes: [{ id: 0 }], edges: [{ from: 0 }] } }],
+  ['orphan edge', { view: 'graph', data: { nodes: [{ id: 0 }], edges: [{ from: '0', to: 0 }] } }],
   ['missing ID', { view: 'graph', data: { nodes: [{}] } }],
   ['duplicate ID', { view: 'graph', data: { nodes: [{ id: 0 }, { id: 0 }] } }],
   ['inherited view name', { view: 'constructor' }],
@@ -169,6 +173,119 @@ test('plan numbers blank steps after settling animated deletions on confirm', as
   h.context.handleConfirm();
   h.timers.find(timer => timer.ms === 160).fn();
   assert.deepEqual(h.finish().data.steps, [{ id: 2, label: 'Step 1' }]);
+});
+
+test('read-only plans keep their exact step data through shortcuts, pointer actions and confirmation', async () => {
+  const input = { view: 'plan', editable: false, data: { steps: [{ label: '  ' }, { name: ' keep ' }] } };
+  const h = await review(input);
+  assert.ok(h.element('content').classList.contains('readonly'));
+  assert.doesNotMatch(h.element('content').innerHTML, /(?:draggable|contenteditable)="true"/);
+  h.press(' ');
+  h.press('Delete');
+  h.press('a');
+  h.press('ArrowDown', { altKey: true });
+  h.context.onStepEdit(0, 'new');
+  h.context.toggleSkip(0);
+  h.context.deleteStep(0);
+  h.context.addStep();
+  h.context.onDragStart({ currentTarget: { dataset: { index: '0' } } });
+  h.context.onDrop({ preventDefault() {} });
+  assert.deepEqual(h.timers, []);
+  assert.deepEqual(h.state, input);
+  h.press('Enter');
+  assert.deepEqual(h.finish(), input);
+});
+
+test('read-only graphs allow selection but never return layout or edits', async () => {
+  const input = { view: 'graph', editable: false, data: {
+    nodes: [{ id: 0 }, { id: '0' }], edges: [{ from: 0, to: '0' }],
+  } };
+  const h = await review(input);
+  assert.ok(h.element('content').classList.contains('readonly'));
+  assert.doesNotMatch(h.element('graph-nodes').innerHTML, /contenteditable="true"/);
+  const displayed = h.state;
+  assert.ok(Number.isFinite(displayed.data.nodes[0].x));
+  h.press('a');
+  h.press('Delete');
+  h.context.graphAddNode();
+  h.context.graphStartEdge();
+  h.pick(1, false);
+  assert.equal(h.graph.selectedNodeId, '0');
+  assert.equal(h.graph.draggingNodeId, null);
+  assert.equal(h.graph.drawingEdge, false);
+  h.context.graphDeleteNode(0);
+  h.context.graphSaveNodeLabel(0, { textContent: 'new' });
+  h.context.graphSelectEdge(0);
+  h.press('Backspace');
+  h.context.graphDeleteEdge(0);
+  assert.deepEqual(h.state, displayed);
+  assert.deepEqual(h.timers, []);
+  h.press('Enter', { ctrlKey: true });
+  assert.deepEqual(h.finish(), input);
+});
+
+test('settling a deletion keeps edits on the original step, including after reindexing', async () => {
+  const h = await review({ view: 'plan', data: { steps: [{ label: 'A' }, { label: 'B' }, { label: 'C' }] } });
+  const rows = [0, 1, 2].map(i => ({
+    dataset: { index: String(i) },
+    querySelector: name => h.element(name + i),
+    remove() { rows.splice(rows.indexOf(this), 1); },
+    classList: { add() {}, toggle() {} },
+  }));
+  const editor = rows[1].querySelector('.step-label');
+  const row = rows[1];
+  editor.classList.add('step-label');
+  editor.isContentEditable = true;
+  editor.closest = () => row;
+  editor.blur = function () {
+    h.document.activeElement = h.document.body;
+    h.context.onStepEdit(h.context.stepIndex(this), this.textContent);
+  };
+  h.document.querySelector = selector => rows.find(r => selector === `.step-item[data-index="${r.dataset.index}"]`);
+  h.document.querySelectorAll = () => rows;
+  h.press('Delete');
+  h.press('ArrowDown');
+  h.document.activeElement = editor;
+  editor.textContent = 'B edited';
+  h.timers.shift().fn();
+  assert.equal(h.document.activeElement, editor);
+  assert.equal(row.dataset.index, '0');
+  assert.equal(row.querySelector('.step-number').textContent, 1);
+  h.context.handleConfirm();
+  assert.deepEqual(h.finish().data.steps, [{ label: 'B edited' }, { label: 'C' }]);
+});
+
+test('drag follows the original step across deletions and cannot replay a completed drop', async () => {
+  const h = await review({ view: 'plan', data: { steps: [{ label: 'A' }, { label: 'B' }, { label: 'C' }] } });
+  const event = index => ({
+    currentTarget: { dataset: { index: String(index) }, classList: { add() {}, remove() {} } },
+    dataTransfer: {}, preventDefault() {},
+  });
+  h.context.onDragStart(event(2));
+  h.context.deleteStep(0);
+  h.context.onDrop(event(0));
+  h.context.onDrop(event(1));
+  assert.deepEqual(h.state.data.steps, [{ label: 'C' }, { label: 'B' }]);
+  h.context.onDragStart(event(0));
+  h.context.deleteStep(0);
+  h.context.onDrop(event(0));
+  assert.deepEqual(h.state.data.steps, [{ label: 'B' }]);
+});
+
+test('editing a node transfers selection from an edge and background clicks clear it', async () => {
+  const h = await graph(['0', 0], [{ from: '0', to: 0 }]);
+  h.context.graphSelectEdge(0);
+  h.handler('onfocus', 1)();
+  const hit = h.element('graph-edges-svg').lastChild;
+  h.edit(1, 'updated').blur();
+  assert.equal(h.element('graph-edges-svg').lastChild, hit);
+  assert.equal(h.graph.selectedNodeId, 0);
+  assert.equal(h.graph.selectedEdge, null);
+  h.press('Delete');
+  assert.deepEqual(h.state.data.nodes.map(n => n.id), ['0']);
+  h.context.graphViewportClick({ target: h.element('graph-world') });
+  h.press('Delete');
+  assert.deepEqual(h.state.data.nodes.map(n => n.id), ['0']);
 });
 
 test('graph keeps arbitrary ID text out of handlers and selectors, and uses SVG text for edge labels', async () => {

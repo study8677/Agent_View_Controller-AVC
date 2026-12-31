@@ -183,6 +183,7 @@ let t = I18N.en; // resolved translator, replaced in init()
 // inputData/currentState are read+written by view modules.
 let inputData = null;
 let currentState = null;
+let readOnlyJSON = null;
 
 // ===== View Registry =====
 // View modules call registerView('plan', renderFn) to plug themselves in.
@@ -210,7 +211,11 @@ async function init() {
   try {
     const raw = await window.getInputData();
     inputData = JSON.parse(raw);
-    currentState = JSON.parse(JSON.stringify(inputData)); // deep clone
+    currentState = JSON.parse(raw);
+    // Automatic layout is display-only for a read-only review. Keep the
+    // original JSON, including any values JS cannot round-trip losslessly.
+    readOnlyJSON = inputData.editable === false ? raw : null;
+    if (readOnlyJSON) document.getElementById('content').classList.add('readonly');
 
     // Resolve language from input JSON (default English).
     // Accepts the 2-letter base of any supported locale (e.g. 'zh-CN' -> 'zh').
@@ -251,13 +256,24 @@ function validateViewData(viewType) {
       throw new Error(`Expected data.${key} to be an array of objects`);
     }
   }
-  if (viewType === 'graph') {
+  if (viewType === 'plan') {
+    for (const step of data.steps ?? []) {
+      const text = step.label !== undefined ? step.label : step.name;
+      if (text != null && typeof text !== 'string') throw new Error('Expected step text to be a string');
+      if (step.skipped != null && typeof step.skipped !== 'boolean') throw new Error('Expected skipped to be a boolean');
+    }
+  } else {
     const ids = new Set();
     for (const { id } of data.nodes ?? []) {
       if ((typeof id !== 'string' && !Number.isFinite(id)) || ids.has(id)) {
         throw new Error('Expected unique string or numeric node IDs');
       }
       ids.add(id);
+    }
+    for (const edge of data.edges ?? []) {
+      if (!ids.has(edge.from) || !ids.has(edge.to)) {
+        throw new Error('Expected edge endpoints to reference existing node IDs');
+      }
     }
   }
 }
@@ -307,7 +323,7 @@ function handleConfirm() {
   }
   confirming = true;
   if (view === 'graph') freezeGraph();
-  if (view === 'plan') {
+  if (view === 'plan' && currentState.editable !== false) {
     // Resolve animated removals before assigning index-based fallback labels.
     settlePendingPlanDeletions();
     normalizePlanSteps();
@@ -317,7 +333,7 @@ function handleConfirm() {
   // shortcuts still run during the 600ms success animation and can mutate
   // currentState, so serializing later would leak those edits into the
   // returned JSON. Serialize once, here.
-  const accepted = JSON.stringify(currentState);
+  const accepted = readOnlyJSON ?? JSON.stringify(currentState);
 
   const overlay = document.createElement('div');
   overlay.className = 'done-overlay';
@@ -341,7 +357,7 @@ function handleCancel() {
 function updateInfo() {
   const updater = INFO_UPDATERS[inputData?.view];
   if (!updater) return; // views without an info updater leave the bar alone
-  document.getElementById('action-info').textContent = updater();
+  document.getElementById('action-info').textContent = currentState.editable === false ? t.confirmHint : updater();
 }
 
 // ===== Keyboard Shortcuts =====
@@ -375,7 +391,7 @@ function installKeyboardShortcuts() {
     if (e.key === 'Escape') {
       if (editing) {
         e.preventDefault();
-        document.activeElement.blur();
+        commitLabelEdit(document.activeElement);
         return;
       }
       const viewHandler = KEY_HANDLERS[inputData?.view];

@@ -139,6 +139,7 @@ test('clearing label- or name-based steps normalizes visible text and confirmed 
   const context = vm.createContext({
     currentState: { editable: true, data: { steps } },
     inputData: { view: 'plan' },
+    readOnlyJSON: null,
     document: {
       activeElement: activeEl,
       body: { appendChild() {} },

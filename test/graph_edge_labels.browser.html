@@ -93,6 +93,21 @@
       assert(!graphState.drawingEdge && graphState.pendingEdgeStart === null, 'Drawing still active');
       assert(!document.querySelector('.pending-edge'), 'Source still highlighted');
     });
+    check('editing a different node preserves the target of a subsequent edge click', () => {
+      render([650, 100], ['0', 0], ['calls']);
+      const editor = document.querySelectorAll('.graph-node-label')[1];
+      editor.focus();
+      assert(graphState.selectedNodeId === 0, 'Selection did not follow the label');
+      assert(editor.closest('.graph-node.selected'), 'Wrong node highlighted');
+      editor.textContent = 'Edited';
+      const hit = document.querySelector('.graph-edge-hit');
+      hit.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+      commitLabelEdit(editor);
+      assert(hit.isConnected, 'Blur removed the edge before click');
+      hit.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      assert(graphState.selectedEdge?.idx === 0, 'Click lost');
+      assert(currentState.data.nodes[1].label === 'Edited', 'Lost label edit');
+    });
 
     result.textContent = (count - failures.length) + '/' + count + ' passed' +
       (failures.length ? '\n' + failures.join('\n') : '');
