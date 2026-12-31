@@ -23,10 +23,12 @@ function loadGraphHarness() {
     setTimeout(fn, ms) { timers.push({ fn, ms }); return timers.length; },
     document: {
       querySelector(selector) {
-        const m = selector.match(/\.graph-node\[data-node-id="([^"]+)"\]\[data-node-id-type="string"\] \.graph-node-label$/);
-        if (!m || !nodes.some(node => node.id === m[1])) return null;
-        return { id: m[1], focus() { focused.push(m[1]); } };
+        const m = selector.match(/^\.graph-node\[data-node-index="(\d+)"\] \.graph-node-label$/);
+        if (!m || !nodes[m[1]]) return null;
+        const { id } = nodes[m[1]];
+        return { id, focus() { focused.push(id); } };
       },
+      querySelectorAll() { return []; },
       getElementById() { return null; },
       body: { classList: { add() {}, remove() {} } },
     },
@@ -53,6 +55,7 @@ test('graph normally focuses and selects the new node label after a delay', () =
 
 for (const [name, change, selectedNodeId] of [
   ['a different node', h => h.context.graphFocusNode('n1'), 'n1'],
+  ['the new node itself', h => h.context.graphFocusNode(h.nodes.at(-1).id), 'node-3'],
   ['an edge', h => h.context.graphSelectEdge(0), null],
   ['the background', h => h.context.graphViewportClick({ target: { id: 'graph-world' } }), null],
   ['another node followed by the new node', h => {

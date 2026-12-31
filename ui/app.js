@@ -183,6 +183,7 @@ let t = I18N.en; // resolved translator, replaced in init()
 // inputData/currentState are read+written by view modules.
 let inputData = null;
 let currentState = null;
+let readOnlyJSON = null;
 
 // ===== View Registry =====
 // View modules call registerView('plan', renderFn) to plug themselves in.
@@ -191,9 +192,9 @@ let currentState = null;
 // Three parallel registries — one for the render, one for the keyboard
 // handler, and one for the status-bar "info" line. Each is optional except
 // the render: a view without a key handler simply won't intercept anything.
-const VIEWS = {};
-const KEY_HANDLERS = {};
-const INFO_UPDATERS = {};
+const VIEWS = Object.create(null);
+const KEY_HANDLERS = Object.create(null);
+const INFO_UPDATERS = Object.create(null);
 
 function registerView(name, renderFn) {
   VIEWS[name] = renderFn;
@@ -210,7 +211,11 @@ async function init() {
   try {
     const raw = await window.getInputData();
     inputData = JSON.parse(raw);
-    currentState = JSON.parse(JSON.stringify(inputData)); // deep clone
+    currentState = JSON.parse(raw);
+    // Automatic layout is display-only for a read-only review. Keep the
+    // original JSON, including any values JS cannot round-trip losslessly.
+    readOnlyJSON = inputData.editable === false ? raw : null;
+    if (readOnlyJSON) document.getElementById('content').classList.add('readonly');
 
     // Resolve language from input JSON (default English).
     // Accepts the 2-letter base of any supported locale (e.g. 'zh-CN' -> 'zh').
@@ -232,17 +237,51 @@ async function init() {
 
     // Route to view
     renderView(inputData.view);
-
-    // Install global keyboard shortcuts
-    installKeyboardShortcuts();
   } catch (e) {
     showError(t.loadError, e.message);
+  }
+  installKeyboardShortcuts();
+}
+
+// Missing collections start empty. Never silently discard malformed input
+// and allow an empty replacement to be confirmed.
+function validateViewData(viewType) {
+  if (viewType !== 'plan' && viewType !== 'graph') return;
+  const isRecord = value => value !== null && typeof value === 'object' && !Array.isArray(value);
+  const data = currentState.data ?? {};
+  if (!isRecord(data)) throw new Error('Expected data to be an object');
+  for (const key of viewType === 'plan' ? ['steps'] : ['nodes', 'edges']) {
+    const items = data[key] ?? [];
+    if (!Array.isArray(items) || !items.every(isRecord)) {
+      throw new Error(`Expected data.${key} to be an array of objects`);
+    }
+  }
+  if (viewType === 'plan') {
+    for (const step of data.steps ?? []) {
+      const text = step.label !== undefined ? step.label : step.name;
+      if (text != null && typeof text !== 'string') throw new Error('Expected step text to be a string');
+      if (step.skipped != null && typeof step.skipped !== 'boolean') throw new Error('Expected skipped to be a boolean');
+    }
+  } else {
+    const ids = new Set();
+    for (const { id } of data.nodes ?? []) {
+      if ((typeof id !== 'string' && !Number.isFinite(id)) || ids.has(id)) {
+        throw new Error('Expected unique string or numeric node IDs');
+      }
+      ids.add(id);
+    }
+    for (const edge of data.edges ?? []) {
+      if (!ids.has(edge.from) || !ids.has(edge.to)) {
+        throw new Error('Expected edge endpoints to reference existing node IDs');
+      }
+    }
   }
 }
 
 function renderView(viewType) {
   const render = VIEWS[viewType];
   if (render) {
+    validateViewData(viewType);
     render();
     return;
   }
@@ -251,30 +290,50 @@ function renderView(viewType) {
 }
 
 // ===== Actions =====
-let confirming = false; // guard against double-confirm via keyboard spam
+let confirming = false; // Only the first confirm or cancel can reach the bridge.
+
+function commitLabelEdit(editor) {
+  const save = editor.onblur;
+  if (!save || document.hasFocus?.() !== false) {
+    editor.blur();
+    return;
+  }
+  // Background documents may suppress blur. Fall back only if the browser
+  // didn't run the inline save handler synchronously.
+  let saved = false;
+  editor.onblur = function (event) {
+    saved = true;
+    return save.call(this, event);
+  };
+  try {
+    editor.blur();
+  } finally {
+    editor.onblur = save;
+  }
+  if (!saved) save.call(editor);
+}
 
 function handleConfirm() {
-  if (confirming) return;
-  if (inputData?.view === 'plan') {
-    const active = document.activeElement;
-    if (active && active.isContentEditable && typeof active.blur === 'function') {
-      active.blur();
-    }
-    if (typeof normalizePlanSteps === 'function') {
-      normalizePlanSteps();
-    }
+  if (confirming || !currentState) return;
+  const active = document.activeElement;
+  const view = inputData?.view;
+  if (active?.isContentEditable && (view === 'plan' ||
+      (view === 'graph' && active.classList?.contains('graph-node-label')))) {
+    commitLabelEdit(active);
   }
   confirming = true;
-
-  // A removal requested before confirmation is already part of the user's
-  // edit, even if its animation has not finished.
-  if (inputData?.view === 'plan') settlePendingPlanDeletions();
+  if (view === 'graph') freezeGraph();
+  if (view === 'plan' && currentState.editable !== false) {
+    // Resolve animated removals before assigning index-based fallback labels.
+    settlePendingPlanDeletions();
+    normalizePlanSteps();
+  }
 
   // Freeze the accepted plan at confirmation time (#29). View keyboard
   // shortcuts still run during the 600ms success animation and can mutate
   // currentState, so serializing later would leak those edits into the
   // returned JSON. Serialize once, here.
-  const accepted = JSON.stringify(currentState);
+  const accepted = readOnlyJSON ?? JSON.stringify(currentState);
 
   const overlay = document.createElement('div');
   overlay.className = 'done-overlay';
@@ -291,13 +350,14 @@ function handleConfirm() {
 
 function handleCancel() {
   if (confirming) return;
+  confirming = true;
   window.cancelAction();
 }
 
 function updateInfo() {
   const updater = INFO_UPDATERS[inputData?.view];
   if (!updater) return; // views without an info updater leave the bar alone
-  document.getElementById('action-info').textContent = updater();
+  document.getElementById('action-info').textContent = currentState.editable === false ? t.confirmHint : updater();
 }
 
 // ===== Keyboard Shortcuts =====
@@ -315,19 +375,23 @@ function isUserEditing() {
 
 function installKeyboardShortcuts() {
   document.addEventListener('keydown', (e) => {
-    const editing = isUserEditing();
-
     // IME composition (Chinese/Japanese input): key events during an active
     // composition belong to the input method, not to AVC. Enter picks a
     // candidate, Escape drops the composition, and Ctrl+Enter must not
     // confirm the review mid-composition. keyCode 229 covers older engines
     // that don't set isComposing (#41).
     if (e.isComposing || e.keyCode === 229) return;
+    if (!currentState) {
+      if (e.key === 'Escape') handleCancel();
+      return;
+    }
+    if (confirming && inputData?.view === 'graph') return;
+    const editing = isUserEditing();
 
     if (e.key === 'Escape') {
       if (editing) {
         e.preventDefault();
-        document.activeElement.blur();
+        commitLabelEdit(document.activeElement);
         return;
       }
       const viewHandler = KEY_HANDLERS[inputData?.view];
@@ -340,13 +404,6 @@ function installKeyboardShortcuts() {
     // Cmd/Ctrl+Enter always confirms — wins over any per-view handler.
     if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
       e.preventDefault();
-      // Plan labels commit on blur. Finish the active edit before confirming,
-      // without relying on the confirmation overlay to move focus.
-      const activeEl = document.activeElement;
-      if (!confirming && inputData?.view === 'plan' && activeEl?.isContentEditable
-          && activeEl.classList?.contains('step-label')) {
-        activeEl.blur();
-      }
       handleConfirm();
       return;
     }
@@ -386,9 +443,8 @@ function installKeyboardShortcuts() {
 
 // ===== Utilities =====
 function escHtml(s) {
-  const div = document.createElement('div');
-  div.textContent = s;
-  return div.innerHTML;
+  return String(s).replaceAll('&', '&amp;').replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;').replaceAll('"', '&quot;').replaceAll("'", '&#39;');
 }
 
 function selectAll(el) {
@@ -400,6 +456,8 @@ function selectAll(el) {
 }
 
 function showError(title, detail) {
+  currentState = null;
+  document.getElementById('btn-confirm').disabled = true;
   document.getElementById('content').innerHTML = `
     <div class="error-view">
       <div class="icon">⚠️</div>

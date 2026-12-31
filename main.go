@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"crypto/rand"
 	_ "embed"
 	"encoding/json"
 	"errors"
@@ -11,9 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"sync/atomic"
-
-	webview "github.com/webview/webview_go"
+	"unicode/utf8"
 )
 
 // version is injected at build time via:
@@ -38,15 +37,6 @@ type AVCInput struct {
 	TokenCount int             `json:"token_count,omitempty"` // optional: LLM response token count
 }
 
-// CLI flags
-var (
-	threshold   = flag.Int("threshold", 3000, "Token threshold to trigger WebView")
-	noThreshold = flag.Bool("no-threshold", false, "Always show WebView regardless of token count")
-	showVersion = flag.Bool("version", false, "Print version and exit")
-	quiet       = flag.Bool("quiet", false, "Suppress informational stderr messages (errors still go to stderr)")
-	quietShort  = flag.Bool("q", false, "Shorthand for --quiet")
-)
-
 const (
 	exampleHint  = "  See examples/execution-plan.json or run: avc --help"
 	schemaHintEN = "AVC expects JSON like: {\"view\":\"plan\",\"title\":\"...\",\"data\":{...}}"
@@ -66,21 +56,51 @@ type Decision struct {
 	TokenCount  int       // resolved token count (from field or estimate)
 }
 
-// decide validates the raw JSON and resolves the pass-through vs render decision.
-// Pure: no I/O, no os.Exit. Returns an error for any input rejection.
-func decide(raw []byte, thresholdN int, noThresh bool) (*Decision, error) {
+func parseInput(raw []byte) (*AVCInput, error) {
 	// Treat whitespace-only stdin (e.g. `echo ''` gives "\n") as empty.
 	if len(bytes.TrimSpace(raw)) == 0 {
 		return nil, ErrEmptyInput
 	}
-	var in AVCInput
-	if err := json.Unmarshal(raw, &in); err != nil {
+	if !utf8.Valid(raw) {
+		return nil, fmt.Errorf("%w: expected UTF-8", ErrInvalidJSON)
+	}
+	// Match JSON.parse in the WebView. Decoding straight into a Go struct
+	// also matches keys case-insensitively and retains earlier scalar values
+	// when a repeated key ends in null.
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &fields); err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrInvalidJSON, err)
 	}
-	if in.View == "" {
+	in := AVCInput{Data: fields["data"]}
+	for _, field := range []struct {
+		key string
+		dst any
+	}{
+		{"view", &in.View}, {"title", &in.Title}, {"lang", &in.Lang},
+		{"editable", &in.Editable}, {"actions", &in.Actions}, {"token_count", &in.TokenCount},
+	} {
+		if value, ok := fields[field.key]; ok {
+			if err := json.Unmarshal(value, field.dst); err != nil {
+				return nil, fmt.Errorf("%w: %s: %v", ErrInvalidJSON, field.key, err)
+			}
+		}
+	}
+	if strings.TrimSpace(in.View) == "" {
 		return nil, ErrMissingView
 	}
 
+	if in.TokenCount < 0 {
+		return nil, fmt.Errorf("%w: token_count must be non-negative", ErrInvalidJSON)
+	}
+	return &in, nil
+}
+
+// decide validates the raw JSON and resolves the pass-through vs render decision.
+func decide(raw []byte, thresholdN int, noThresh bool) (*Decision, error) {
+	in, err := parseInput(raw)
+	if err != nil {
+		return nil, err
+	}
 	tc := in.TokenCount
 	if tc == 0 {
 		tc = estimateTokens(raw)
@@ -89,7 +109,7 @@ func decide(raw []byte, thresholdN int, noThresh bool) (*Decision, error) {
 	if !noThresh && thresholdN > 0 && tc <= thresholdN {
 		pass = true
 	}
-	return &Decision{PassThrough: pass, Input: &in, TokenCount: tc}, nil
+	return &Decision{PassThrough: pass, Input: in, TokenCount: tc}, nil
 }
 
 // estimateTokens returns a rough token count for arbitrary bytes.
@@ -105,187 +125,120 @@ func estimateTokens(b []byte) int {
 			multiByte++
 		}
 	}
-	// Ceiling division: (n + d - 1) / d
-	asciiTokens := (asciiBytes + 3) / 4 // 4 bytes / token
-	cjkTokens := (multiByte*2 + 2) / 3  // 3 bytes / 2 tokens
-	return asciiTokens + cjkTokens
-}
-
-// dispatchSubcommand invokes a matching handler before stdin processing.
-func dispatchSubcommand(args []string) (handled bool, exitCode int) {
-	if len(args) == 0 {
-		return false, 0
-	}
-	switch args[0] {
-	case "demo":
-		return true, runDemo(args[1:], os.Stdout, os.Stderr, runWebView)
-	case "install-skill":
-		return true, runInstallSkill(args[1:])
-	default:
-		return false, 0
-	}
+	// Equivalent to ceil(asciiBytes/4) + ceil(2*multiByte/3), without
+	// overflowing int for large buffers on 32-bit systems.
+	return asciiBytes/4 + (asciiBytes%4+3)/4 + (multiByte - multiByte/3)
 }
 
 func main() {
-	// Subcommand dispatch BEFORE flag.Parse so unknown subcommand names
-	// don't trip the flag parser. If a subcommand is matched, it owns its
-	// own argv parsing and we exit with its result.
-	if handled, code := dispatchSubcommand(os.Args[1:]); handled {
-		os.Exit(code)
+	os.Exit(runCLI(os.Args[1:], os.Stdin, os.Stdout, os.Stderr, showWebView))
+}
+
+func runCLI(args []string, stdin io.Reader, out, diagnostic io.Writer, show func(*AVCInput, []byte) (string, error)) int {
+	review := func(input *AVCInput, raw []byte) int {
+		result, err := show(input, raw)
+		if errors.Is(err, errCancelled) {
+			return 130
+		}
+		if err != nil {
+			fmt.Fprintf(diagnostic, "avc: %v\n", err)
+			return 1
+		}
+		accepted, err := parseInput([]byte(result))
+		if err != nil || accepted.View != input.View {
+			fmt.Fprintln(diagnostic, "avc: invalid WebView result")
+			return 1
+		}
+		return writeOutput(out, diagnostic, []byte(result+"\n"))
+	}
+	if len(args) > 0 {
+		switch args[0] {
+		case "demo":
+			return runDemo(args[1:], out, diagnostic, review)
+		case "install-skill":
+			return runInstallSkill(args[1:], out, diagnostic)
+		}
 	}
 
-	flag.Usage = func() {
-		fmt.Fprintf(os.Stderr, "avc %s — Agent View Controller\n", version)
-		fmt.Fprintln(os.Stderr, "Pipe JSON to avc to open an interactive WebView for human review.")
-		fmt.Fprintln(os.Stderr, "")
-		fmt.Fprintln(os.Stderr, "Usage:  echo '<json>' | avc [flags]")
-		fmt.Fprintln(os.Stderr, "        avc demo [--print] [plan|graph]  # try a built-in example")
-		fmt.Fprintln(os.Stderr, "        avc install-skill [agent...]   # install SKILL.md for one or more agents")
-		fmt.Fprintln(os.Stderr, "")
-		fmt.Fprintln(os.Stderr, "Flags:")
-		flag.PrintDefaults()
-		fmt.Fprintln(os.Stderr, "")
-		fmt.Fprintln(os.Stderr, "Use --no-threshold when every plan needs human confirmation.")
-		fmt.Fprintln(os.Stderr, "Exit codes:  0 = confirmed / pass-through, 130 = cancelled, 1 = invalid input")
+	fs := flag.NewFlagSet("avc", flag.ContinueOnError)
+	fs.SetOutput(diagnostic)
+	threshold := fs.Int("threshold", 3000, "Token threshold to trigger WebView")
+	noThreshold := fs.Bool("no-threshold", false, "Always show WebView regardless of token count")
+	showVersion := fs.Bool("version", false, "Print version and exit")
+	quiet := fs.Bool("quiet", false, "Suppress informational stderr messages (errors still go to stderr)")
+	quietShort := fs.Bool("q", false, "Shorthand for --quiet")
+	fs.Usage = func() {
+		fmt.Fprintf(diagnostic, "avc %s — Agent View Controller\n", version)
+		fmt.Fprintln(diagnostic, "Pipe JSON to avc to open an interactive WebView for human review.")
+		fmt.Fprintln(diagnostic, "")
+		fmt.Fprintln(diagnostic, "Usage:  echo '<json>' | avc [flags]")
+		fmt.Fprintln(diagnostic, "        avc demo [--print] [plan|graph]  # try a built-in example")
+		fmt.Fprintln(diagnostic, "        avc install-skill [agent...]   # install SKILL.md for one or more agents")
+		fmt.Fprintln(diagnostic, "")
+		fmt.Fprintln(diagnostic, "Flags:")
+		fs.PrintDefaults()
+		fmt.Fprintln(diagnostic, "")
+		fmt.Fprintln(diagnostic, "Use --no-threshold when every plan needs human confirmation.")
+		fmt.Fprintln(diagnostic, "Exit codes:  0 = confirmed / pass-through, 130 = cancelled, 1 = input or runtime error, 2 = usage error")
 	}
-	flag.Parse()
-	if flag.NArg() > 0 {
-		fmt.Fprintf(os.Stderr, "avc: unexpected argument %q. Try avc demo or avc --help.\n", flag.Arg(0))
-		os.Exit(2)
+	if err := fs.Parse(args); err != nil {
+		if err == flag.ErrHelp {
+			return 0
+		}
+		return 2
+	}
+	if *threshold < 0 {
+		fmt.Fprintln(diagnostic, "avc: --threshold must be non-negative")
+		return 2
+	}
+	if fs.NArg() > 0 {
+		fmt.Fprintf(diagnostic, "avc: unexpected argument %q. Try avc demo or avc --help.\n", fs.Arg(0))
+		return 2
 	}
 
 	if *showVersion {
-		fmt.Println(version)
-		os.Exit(0)
+		return writeOutput(out, diagnostic, []byte(version+"\n"))
 	}
 
 	// Either form (--quiet / -q) flips the same effective bit.
 	isQuiet := *quiet || *quietShort
 
-	inputBytes, err := io.ReadAll(os.Stdin)
+	inputBytes, err := io.ReadAll(stdin)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "avc: failed to read stdin: %v\n", err)
-		os.Exit(1)
+		fmt.Fprintf(diagnostic, "avc: failed to read stdin: %v\n", err)
+		return 1
 	}
 
 	dec, err := decide(inputBytes, *threshold, *noThreshold)
 	if err != nil {
 		switch {
 		case errors.Is(err, ErrEmptyInput):
-			fmt.Fprintln(os.Stderr, "avc: no input provided.")
-			fmt.Fprintln(os.Stderr, "  Usage: echo '{\"view\":\"plan\",...}' | avc")
+			fmt.Fprintln(diagnostic, "avc: no input provided.")
+			fmt.Fprintln(diagnostic, "  Usage: echo '{\"view\":\"plan\",...}' | avc")
 		case errors.Is(err, ErrInvalidJSON), errors.Is(err, ErrMissingView):
-			fmt.Fprintf(os.Stderr, "avc: %v\n", err)
-			fmt.Fprintln(os.Stderr, "  "+schemaHintEN)
+			fmt.Fprintf(diagnostic, "avc: %v\n", err)
+			fmt.Fprintln(diagnostic, "  "+schemaHintEN)
 		}
-		fmt.Fprintln(os.Stderr, exampleHint)
-		os.Exit(1)
+		fmt.Fprintln(diagnostic, exampleHint)
+		return 1
 	}
 
 	if dec.PassThrough {
 		if !isQuiet {
-			fmt.Fprintf(os.Stderr, "avc: token count (%d) ≤ threshold (%d), passing through\n", dec.TokenCount, *threshold)
+			fmt.Fprintf(diagnostic, "avc: token count (%d) ≤ threshold (%d), passing through\n", dec.TokenCount, *threshold)
 		}
-		fmt.Print(string(inputBytes))
-		os.Exit(0)
+		return writeOutput(out, diagnostic, inputBytes)
 	}
 
-	runWebView(dec.Input, inputBytes)
+	return review(dec.Input, inputBytes)
 }
 
-// muteStderr redirects Go's os.Stderr to /dev/null and returns a restore
-// function. We use this around webview.New(...) to silence the macOS
-// WebView's framework noise — lines like
-// `TSM AdjustCapsLockLEDForKeyTransitionHandling ...` or `error messaging
-// the mach port for IMKCFRunLoopWakeUpReliable` that otherwise pollute
-// pipelines like `... | avc | jq`.
-//
-// Default-on for the WebView window only. AVC's own informational and
-// error writes happen BEFORE runWebView is called, so they're unaffected.
-// The returned restore function is deferred by the caller so the post-
-// webview os.Exit(130) path still reaches the real terminal. If you need
-// to debug native WebView issues, comment out the muteStderr call in
-// runWebView. (A future --debug flag could toggle this.)
-//
-// Caveat — Go-level only: this swap catches everything that goes through
-// Go's os.Stderr (and stdlib helpers like log.Print). Some macOS noise
-// originates from Objective-C / libc writing directly to file descriptor
-// 2 (NSLog → asl), which a Go-level swap alone won't catch. Doing the
-// FD-level swap correctly cross-platform requires syscall.Dup / Dup2 on
-// Unix and SetStdHandle on Windows — those naturally live in build-
-// tagged files (mute_unix.go, mute_windows.go). The first pass keeps
-// everything in main.go per scope; a follow-up can split the platform
-// shims out when the file-touch scope opens up.
-//
-// Best-effort: if the /dev/null open fails (exotic sandbox), we return a
-// no-op restore so callers can always defer cleanly.
-func muteStderr() (restore func()) {
-	devnull, err := os.OpenFile(os.DevNull, os.O_WRONLY, 0)
-	if err != nil {
-		return func() {}
+func writeOutput(out, diagnostic io.Writer, data []byte) int {
+	if _, err := out.Write(data); err != nil {
+		fmt.Fprintf(diagnostic, "avc: failed to write stdout: %v\n", err)
+		return 1
 	}
-	origStderr := os.Stderr
-	os.Stderr = devnull
-	return func() {
-		os.Stderr = origStderr
-		_ = devnull.Close()
-	}
-}
-
-// runWebView opens the native WebView, blocks until the human decides, and
-// writes the human-modified JSON to stdout (or exits 130 on cancel).
-//
-// Synchronization: webview_go invokes Bind callbacks on the OS UI thread.
-// We use atomic.Value (rather than a channel) to publish the result, because
-// it gives a documented happens-before guarantee across threads regardless of
-// how the webview library schedules callbacks. The "no callback fired" case
-// (user closed the window via title-bar X) leaves the value as its zero state,
-// which we treat as cancellation.
-func runWebView(input *AVCInput, inputBytes []byte) {
-	title := input.Title
-	if title == "" {
-		title = input.View
-	}
-
-	// Mute stderr only for the WebView lifetime. Default-on because the
-	// macOS framework noise (TSM/IMK warnings) is pure pipeline pollution —
-	// not actionable, not ours, and easily breaks `... | avc | jq`. If you
-	// need to debug native WebView issues, comment this block out.
-	restoreStderr := muteStderr()
-	defer restoreStderr()
-
-	w := webview.New(true)
-	defer w.Destroy()
-
-	w.SetTitle("AVC · " + title)
-	w.SetSize(1100, 750, webview.HintNone)
-
-	var (
-		result    atomic.Value // string
-		confirmed atomic.Bool
-	)
-	result.Store("")
-
-	w.Bind("getInputData", func() string {
-		return string(inputBytes)
-	})
-	w.Bind("confirmResult", func(r string) {
-		result.Store(r)
-		confirmed.Store(true)
-		w.Terminate()
-	})
-	w.Bind("cancelAction", func() {
-		w.Terminate()
-	})
-
-	w.SetHtml(htmlContent)
-	w.Run()
-
-	if confirmed.Load() {
-		fmt.Println(result.Load().(string))
-		return
-	}
-	os.Exit(130)
+	return 0
 }
 
 // ─── install-skill subcommand ───────────────────────────────────────────────
@@ -365,32 +318,35 @@ func resolveSkillTargets(args []string, home string, exists func(string) bool) (
 
 // runInstallSkill is the install-skill subcommand entrypoint. Returns the
 // process exit code.
-func runInstallSkill(args []string) int {
+func runInstallSkill(args []string, out, diagnostic io.Writer) int {
 	// Sub-flag set so `avc install-skill --help` is sensible. We also
 	// honor --quiet/-q here so scripts can install silently.
 	fs := flag.NewFlagSet("install-skill", flag.ContinueOnError)
+	fs.SetOutput(diagnostic)
 	quietSub := fs.Bool("quiet", false, "Suppress per-install stdout lines")
 	quietSubShort := fs.Bool("q", false, "Shorthand for --quiet")
 	fs.Usage = func() {
-		fmt.Fprintln(os.Stderr, "avc install-skill — copy SKILL.md to one or more agent skill dirs")
-		fmt.Fprintln(os.Stderr, "")
-		fmt.Fprintln(os.Stderr, "Usage:")
-		fmt.Fprintln(os.Stderr, "  avc install-skill                # auto-detect (~/.codex, ~/.claude, ~/.gemini, ~/.copilot)")
-		fmt.Fprintln(os.Stderr, "  avc install-skill claude codex   # explicit list")
-		fmt.Fprintln(os.Stderr, "")
-		fmt.Fprintln(os.Stderr, "Known agents: codex, claude, gemini, copilot")
-		fmt.Fprintln(os.Stderr, "")
-		fmt.Fprintln(os.Stderr, "Flags:")
+		fmt.Fprintln(diagnostic, "avc install-skill — copy SKILL.md to one or more agent skill dirs")
+		fmt.Fprintln(diagnostic, "")
+		fmt.Fprintln(diagnostic, "Usage:")
+		fmt.Fprintln(diagnostic, "  avc install-skill                # auto-detect (~/.codex, ~/.claude, ~/.gemini, ~/.copilot)")
+		fmt.Fprintln(diagnostic, "  avc install-skill claude codex   # explicit list")
+		fmt.Fprintln(diagnostic, "")
+		fmt.Fprintln(diagnostic, "Known agents: codex, claude, gemini, copilot")
+		fmt.Fprintln(diagnostic, "")
+		fmt.Fprintln(diagnostic, "Flags:")
 		fs.PrintDefaults()
 	}
 	if err := fs.Parse(args); err != nil {
-		// flag.ContinueOnError already prints the error; bail with 2.
+		if err == flag.ErrHelp {
+			return 0
+		}
 		return 2
 	}
 
 	home, err := os.UserHomeDir()
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "avc: cannot resolve home directory: %v\n", err)
+		fmt.Fprintf(diagnostic, "avc: cannot resolve home directory: %v\n", err)
 		return 1
 	}
 
@@ -399,13 +355,13 @@ func runInstallSkill(args []string) int {
 		return err == nil && st.IsDir()
 	})
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "avc: %v\n", err)
+		fmt.Fprintf(diagnostic, "avc: %v\n", err)
 		return 1
 	}
 
 	if len(targets) == 0 {
-		fmt.Fprintln(os.Stderr, "avc: no agent config dir detected (~/.codex, ~/.claude, ~/.gemini, ~/.copilot)")
-		fmt.Fprintln(os.Stderr, "  Pass an explicit list, e.g.: avc install-skill claude codex")
+		fmt.Fprintln(diagnostic, "avc: no agent config dir detected (~/.codex, ~/.claude, ~/.gemini, ~/.copilot)")
+		fmt.Fprintln(diagnostic, "  Pass an explicit list, e.g.: avc install-skill claude codex")
 		return 1
 	}
 
@@ -413,12 +369,15 @@ func runInstallSkill(args []string) int {
 	failures := 0
 	for _, t := range targets {
 		if err := writeSkill(t.Dir, skillMarkdown); err != nil {
-			fmt.Fprintf(os.Stderr, "avc: failed to install %s → %s: %v\n", t.Label, t.Dir, err)
+			fmt.Fprintf(diagnostic, "avc: failed to install %s → %s: %v\n", t.Label, t.Dir, err)
 			failures++
 			continue
 		}
 		if !isQuiet {
-			fmt.Printf("✓ %s → %s\n", t.Label, prettyPath(t.Dir, home))
+			if _, err := fmt.Fprintf(out, "✓ %s → %s\n", t.Label, prettyPath(t.Dir, home)); err != nil {
+				fmt.Fprintf(diagnostic, "avc: failed to write stdout: %v\n", err)
+				failures++
+			}
 		}
 	}
 	if failures > 0 {
@@ -427,19 +386,64 @@ func runInstallSkill(args []string) int {
 	return 0
 }
 
-// writeSkill creates dir (if needed) and writes SKILL.md atomically-ish.
-func writeSkill(dir, contents string) error {
+// Stage beside SKILL.md so a failed write never truncates an existing skill.
+func writeSkill(dir, contents string) (err error) {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
-	return os.WriteFile(filepath.Join(dir, "SKILL.md"), []byte(contents), 0o644)
+	dest := filepath.Join(dir, "SKILL.md")
+	exists := false
+	var mode os.FileMode
+	createMode := os.FileMode(0o644) // New installations respect the umask.
+	if info, err := os.Lstat(dest); err == nil {
+		if !info.Mode().IsRegular() {
+			return fmt.Errorf("%s is not a regular file", dest)
+		}
+		exists = true
+		mode = info.Mode().Perm()
+		createMode = 0o600
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	name := filepath.Join(dir, ".SKILL.md-"+rand.Text())
+	tmp, err := os.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, createMode)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if err == nil {
+			return // The rename consumed the staging file.
+		}
+		if removeErr := os.Remove(name); removeErr != nil && !errors.Is(removeErr, os.ErrNotExist) {
+			// Windows cannot remove a read-only staging file.
+			_ = os.Chmod(name, 0o600)
+			_ = os.Remove(name)
+		}
+	}()
+	_, err = tmp.WriteString(contents)
+	if err == nil && exists {
+		// Apply the original permissions after creation to bypass the umask.
+		err = tmp.Chmod(mode)
+	}
+	closeErr := tmp.Close()
+	if err != nil {
+		return err
+	}
+	if closeErr != nil {
+		return closeErr
+	}
+	return os.Rename(name, dest)
 }
 
 // prettyPath swaps the user's home prefix for "~" so install lines look
 // like "~/.claude/skills/avc/" instead of dumping the full absolute path.
 func prettyPath(p, home string) string {
-	if home != "" && strings.HasPrefix(p, home) {
-		return "~" + strings.TrimPrefix(p, home)
+	if home == "" {
+		return p
 	}
-	return p
+	rel, err := filepath.Rel(filepath.Clean(home), p)
+	if err != nil || !filepath.IsLocal(rel) {
+		return p
+	}
+	return filepath.Join("~", rel)
 }

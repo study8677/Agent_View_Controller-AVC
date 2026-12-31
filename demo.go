@@ -15,7 +15,7 @@ var demoPlan []byte
 //go:embed examples/graph-microservices.json
 var demoGraph []byte
 
-func runDemo(args []string, out, diagnostic io.Writer, show func(*AVCInput, []byte)) int {
+func runDemo(args []string, out, diagnostic io.Writer, show func(*AVCInput, []byte) int) int {
 	fs := flag.NewFlagSet("demo", flag.ContinueOnError)
 	fs.SetOutput(diagnostic)
 	printOnly := fs.Bool("print", false, "Print the input JSON without opening a window")
@@ -51,6 +51,5 @@ func runDemo(args []string, out, diagnostic io.Writer, show func(*AVCInput, []by
 		fmt.Fprintf(diagnostic, "avc demo: %v\n", err)
 		return 1
 	}
-	show(decision.Input, raw)
-	return 0
+	return show(decision.Input, raw)
 }

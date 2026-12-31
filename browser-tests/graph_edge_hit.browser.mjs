@@ -59,7 +59,8 @@ async function hit(page, x, y) {
   const p = await worldPoint(page, x, y);
   return page.evaluate(({ x, y }) => {
     const el = document.elementFromPoint(x, y);
-    return { id: el.id, edge: el.classList.contains('graph-edge-hit'), node: el.closest('.graph-node')?.dataset.nodeId || null };
+    const index = el.closest('.graph-node')?.dataset.nodeIndex;
+    return { id: el.id, edge: el.classList.contains('graph-edge-hit'), node: currentState.data.nodes[index]?.id ?? null };
   }, p);
 }
 const snapshot = page => page.evaluate(() => ({
@@ -100,7 +101,7 @@ test('node body remains draggable above SVG', async () => withGraph(async page =
 }));
 
 test('node label remains a separate editable target', async () => withGraph(async page => {
-  const label = page.locator('.graph-node[data-node-id="n1"] .graph-node-label');
+  const label = page.locator('.graph-node[data-node-index="0"] .graph-node-label');
   await label.click();
   assert.ok(await label.evaluate(el => document.activeElement === el));
   await label.fill('Edited node');

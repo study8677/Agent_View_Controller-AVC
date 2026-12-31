@@ -12,7 +12,7 @@
 //   A/a               add a new step at the end and focus+edit it
 // Cmd/Ctrl+Enter (handled in app.js) always confirms regardless of focus.
 
-let dragSrcIndex = null;
+let draggedStep = null;
 let focusedIndex = 0; // which step is currently keyboard-focused
 const pendingPlanDeletions = new Set();
 
@@ -45,9 +45,14 @@ function normalizePlanSteps() {
   });
 }
 
+function stepIndex(el) {
+  return Number(el.closest('.step-item').dataset.index);
+}
+
 function renderPlanView() {
   const steps = currentState.data?.steps || [];
   const container = document.getElementById('content');
+  const editable = currentState.editable !== false;
 
   // Clamp focused index to the new step list bounds.
   if (steps.length === 0) {
@@ -61,26 +66,27 @@ function renderPlanView() {
   steps.forEach((step, i) => {
     const skippedCls = step.skipped ? ' skipped' : '';
     const focusedCls = i === focusedIndex ? ' focused' : '';
-    const statusCls = step.status || 'pending';
+    const status = typeof step.status === 'string' && step.status ? step.status : 'pending';
+    const statusCls = ['pending', 'active', 'done'].includes(status) ? status : '';
     html += `
-      <li class="step-item${skippedCls}${focusedCls}" draggable="true" data-index="${i}"
-          onmousedown="setFocusedIndex(${i})"
+      <li class="step-item${skippedCls}${focusedCls}" draggable="${editable}" data-index="${i}"
+          onmousedown="setFocusedIndex(stepIndex(this))"
           ondragstart="onDragStart(event)" ondragover="onDragOver(event)"
           ondragenter="onDragEnter(event)" ondragleave="onDragLeave(event)"
           ondrop="onDrop(event)" ondragend="onDragEnd(event)">
         <div class="drag-handle"><span></span><span></span><span></span></div>
         <div class="step-number">${i + 1}</div>
         <div class="step-content">
-          <span class="step-label" contenteditable="${currentState.editable !== false}"
-                onfocus="setFocusedIndex(${i})"
-                onblur="onStepEdit(${i}, this.textContent)">${escHtml(getStepDisplayLabel(step, i))}</span>
+          <span class="step-label" contenteditable="${editable}"
+                onfocus="setFocusedIndex(stepIndex(this))"
+                onblur="onStepEdit(stepIndex(this), this.textContent)">${escHtml(getStepDisplayLabel(step, i))}</span>
         </div>
-        <span class="step-status ${statusCls}">${statusCls}</span>
+        <span class="step-status ${statusCls}">${escHtml(status)}</span>
         <div class="step-actions">
-          <button class="step-btn skip-btn" title="${step.skipped ? t.restore : t.skip}" onclick="toggleSkip(${i})">
+          <button class="step-btn skip-btn" title="${step.skipped ? t.restore : t.skip}" onclick="toggleSkip(stepIndex(this))">
             ${step.skipped ? '↩' : '⏭'}
           </button>
-          <button class="step-btn delete-btn" title="${t.delete}" onclick="deleteStep(${i})">✕</button>
+          <button class="step-btn delete-btn" title="${t.delete}" onclick="deleteStep(stepIndex(this))">✕</button>
         </div>
       </li>`;
   });
@@ -106,6 +112,7 @@ function setFocusedIndex(i) {
 }
 
 function onStepEdit(index, text) {
+  if (currentState.editable === false) return;
   const steps = currentState.data.steps;
   if (steps[index]) {
     const value = setStepLabel(steps[index], index, text);
@@ -116,6 +123,7 @@ function onStepEdit(index, text) {
 }
 
 function toggleSkip(index) {
+  if (currentState.editable === false) return;
   const steps = currentState.data.steps;
   if (steps[index]) {
     steps[index].skipped = !steps[index].skipped;
@@ -124,11 +132,28 @@ function toggleSkip(index) {
 }
 
 function deleteStep(index) {
-  currentState.data.steps.splice(index, 1);
+  if (currentState.editable === false) return;
+  const steps = currentState.data.steps;
+  const editor = document.activeElement;
+  const editing = editor?.classList?.contains('step-label');
+  if (editing && stepIndex(editor) === index) commitLabelEdit(editor);
+  steps.splice(index, 1);
   // If we removed the last item, step focus back; otherwise the next item
   // slides into this index and we keep the index.
-  if (focusedIndex >= currentState.data.steps.length) {
-    focusedIndex = currentState.data.steps.length - 1;
+  if (focusedIndex >= steps.length) focusedIndex = steps.length - 1;
+
+  // An animated deletion can finish while another row is being edited.
+  // Replacing its DOM would blur the old index into a different step.
+  if (editing && document.activeElement === editor) {
+    document.querySelector(`.step-item[data-index="${index}"]`).remove();
+    document.querySelectorAll('.step-item').forEach((row, i) => {
+      row.dataset.index = String(i);
+      row.querySelector('.step-number').textContent = i + 1;
+      const label = row.querySelector('.step-label');
+      if (label !== editor) label.textContent = getStepDisplayLabel(steps[i], i);
+    });
+    updateInfo();
+    return;
   }
   renderPlanView();
 }
@@ -148,6 +173,9 @@ function settlePendingPlanDeletions() {
 }
 
 function addStep() {
+  if (currentState.editable === false) return;
+  currentState.data ??= {};
+  currentState.data.steps ??= [];
   const steps = currentState.data.steps;
   // Raw JSON may contain named IDs. Reserve numeric IDs and numeric strings
   // without letting a nonnumeric ID poison the next number with NaN.
@@ -204,6 +232,7 @@ function editFocusedStep(selectAllText = false) {
 // Move the focused step ±1 position in the list, then re-render.
 // Returns true if anything moved.
 function moveFocusedStep(delta) {
+  if (currentState.editable === false) return false;
   const steps = currentState.data?.steps || [];
   const target = focusedIndex + delta;
   if (focusedIndex < 0 || target < 0 || target >= steps.length) return false;
@@ -250,6 +279,8 @@ function handlePlanKey(e) {
     e.preventDefault();
     return true;
   }
+
+  if (currentState.editable === false) return false;
 
   // Toggle skip
   if (k === ' ' || k === 'Spacebar') {
@@ -301,7 +332,8 @@ function handlePlanKey(e) {
 
 // ===== Drag & Drop =====
 function onDragStart(e) {
-  dragSrcIndex = parseInt(e.currentTarget.dataset.index);
+  if (currentState.editable === false) return;
+  draggedStep = currentState.data.steps[Number(e.currentTarget.dataset.index)];
   e.currentTarget.classList.add('dragging');
   e.dataTransfer.effectAllowed = 'move';
 }
@@ -312,13 +344,16 @@ function onDragLeave(e) { e.currentTarget.classList.remove('drag-over'); }
 
 function onDrop(e) {
   e.preventDefault();
+  if (currentState.editable === false || !draggedStep) return;
   const target = e.currentTarget;
   target.classList.remove('drag-over');
   const dropIndex = parseInt(target.dataset.index);
 
-  if (dragSrcIndex !== null && dragSrcIndex !== dropIndex) {
-    const steps = currentState.data.steps;
-    const [moved] = steps.splice(dragSrcIndex, 1);
+  const steps = currentState.data.steps;
+  const source = steps.indexOf(draggedStep);
+  draggedStep = null;
+  if (source >= 0 && source !== dropIndex && steps[dropIndex]) {
+    const [moved] = steps.splice(source, 1);
     steps.splice(dropIndex, 0, moved);
     // Follow the dragged step with focus so keyboard nav stays intuitive
     // after a mouse drag.
@@ -330,7 +365,7 @@ function onDrop(e) {
 function onDragEnd(e) {
   e.currentTarget.classList.remove('dragging');
   document.querySelectorAll('.drag-over').forEach(el => el.classList.remove('drag-over'));
-  dragSrcIndex = null;
+  draggedStep = null;
 }
 
 // Register with the dispatcher.

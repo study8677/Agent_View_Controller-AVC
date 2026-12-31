@@ -545,7 +545,8 @@ for (const [label, expected] of [
     vm.runInContext(`
       currentState.data.edges = [{ from: 'n1', to: 'n2', label: 'calls' }];
       graphState.selectedNodeId = 'n1';
-      renderGraphEdges = () => { __state.edgeDraws = (__state.edgeDraws || 0) + 1; };
+      __state.edgeDraws = 0;
+      renderGraphEdges = () => { __state.edgeDraws++; };
     `, h.context);
     const onblur = graphNodeHandler(h, 'onblur');
     const labelEl = { textContent: label, isContentEditable: true };
@@ -560,7 +561,7 @@ for (const [label, expected] of [
     assert.equal(vm.runInContext('graphState.selectedNodeId', h.context), 'n1');
     assert.equal(vm.runInContext('JSON.stringify(currentState.data.edges)', h.context),
       JSON.stringify([{ from: 'n1', to: 'n2', label: 'calls' }]));
-    assert.equal(h.state.edgeDraws, 1);
+    assert.equal(h.state.edgeDraws, 0, 'blur must not replace an edge receiving the click');
     assert.equal(h.state.renderGraphCalls, 0);
     assert.equal(h.state.confirmed, 0);
     assert.equal(h.state.canceled, 0);
@@ -632,6 +633,8 @@ function focusSyntheticEditor(h, index, text, className = 'step-label') {
       if (className === 'step-label') {
         h.context.__editText = this.textContent;
         vm.runInContext(`onStepEdit(${index}, __editText)`, h.context);
+      } else if (className === 'graph-node-label') {
+        graphNodeHandler(h, 'onblur', index).call(this);
       }
     },
   };
@@ -677,15 +680,15 @@ test('plan: ordinary editing and Escape still leave confirmation untouched', () 
   assert.equal(h.state.canceled, 0);
 });
 
-test('graph: Ctrl+Enter does not blur a graph editor', () => {
+test('graph: Ctrl+Enter commits the focused node label once before confirming', () => {
   const h = createHarness('graph', true);
-  const editor = focusSyntheticEditor(h, 0, 'graph edit', 'graph-label');
+  const editor = focusSyntheticEditor(h, 0, 'graph edit', 'graph-node-label');
   assert.equal(h.dispatchKey('Enter', { ctrlKey: true }).defaultPrevented, true);
-  assert.equal(editor.blurCalls, 0);
+  assert.equal(editor.blurCalls, 1);
   assert.equal(h.timers.length, 1);
   h.timers.shift()();
   assert.equal(h.state.results.length, 1);
-  assert.equal(h.state.results[0].data.nodes[0].label, 'Start');
+  assert.equal(h.state.results[0].data.nodes[0].label, 'graph edit');
 });
 
 function graphWithSelectedEdge(h) {

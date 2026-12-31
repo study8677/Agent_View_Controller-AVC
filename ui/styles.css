@@ -119,6 +119,18 @@ body {
 .content::-webkit-scrollbar { width: 6px; }
 .content::-webkit-scrollbar-thumb { background: var(--border); border-radius: 3px; }
 
+.readonly .step-actions,
+.readonly .add-step-btn,
+.readonly .drag-handle,
+.readonly .graph-toolbar {
+  display: none;
+}
+
+.readonly .step-item,
+.readonly .graph-node {
+  cursor: default;
+}
+
 /* ===== Plan View ===== */
 .plan-container {
   max-width: 720px;
@@ -378,6 +390,12 @@ body {
   cursor: pointer;
   transition: all var(--transition);
   font-family: var(--font);
+}
+
+.btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+  pointer-events: none;
 }
 
 .btn-secondary {

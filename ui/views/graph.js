@@ -28,6 +28,7 @@ const GRAPH_NODE = { width: 140, height: 56 };
 const GRAPH_KNOWN_TYPES = new Set(['service', 'gateway', 'database', 'external', 'default']);
 
 const graphState = {
+  frozen: false,
   selectedNodeId: null,     // focus / arrow-key selection
   selectedEdge: null,       // { from, to } or null
   pendingLabelEdit: null,   // new node object awaiting its delayed editor
@@ -44,9 +45,10 @@ const graphState = {
 // ===== Render =====
 
 function renderGraphView() {
-  const data = currentState.data || (currentState.data = {});
-  data.nodes = data.nodes || [];
-  data.edges = data.edges || [];
+  currentState.data ??= {};
+  const data = currentState.data;
+  data.nodes ??= [];
+  data.edges ??= [];
 
   ensureNodePositions(data.nodes);
 
@@ -56,6 +58,7 @@ function renderGraphView() {
   }
 
   const container = document.getElementById('content');
+  if (!container) return;
   container.innerHTML = `
     <div class="graph-shell">
       <div class="graph-toolbar">
@@ -107,22 +110,23 @@ function renderGraphNodes() {
   const halfH = GRAPH_NODE.height / 2;
 
   let html = '';
-  nodes.forEach((n) => {
+  nodes.forEach((n, index) => {
     const typeCls = GRAPH_KNOWN_TYPES.has(n.type) ? n.type : 'default';
     const selectedCls = n.id === graphState.selectedNodeId ? ' selected' : '';
     const pendingCls = n.id === graphState.pendingEdgeStart ? ' pending-edge' : '';
-    // All node handlers must distinguish numeric IDs (including 0) from their string twins.
-    const nodeId = typeof n.id === 'number' ? n.id : `'${jsId(n.id)}'`;
+    // Only generated indexes enter markup. Resolve the original typed ID
+    // from the model, including zero, quotes and other arbitrary text.
+    const nodeId = `currentState.data.nodes[${index}].id`;
     html += `
       <div class="graph-node type-${typeCls}${selectedCls}${pendingCls}"
-           data-node-id="${escHtml(n.id)}"
-           data-node-id-type="${typeof n.id}"
+           data-node-index="${index}"
            style="left:${n.x - half}px;top:${n.y - halfH}px;
                   width:${GRAPH_NODE.width}px;height:${GRAPH_NODE.height}px;"
            onmousedown="graphNodeMouseDown(event, ${nodeId})"
            ondblclick="graphEditNodeLabel(${nodeId})">
         <span class="graph-node-label"
               contenteditable="${readonly ? 'false' : 'true'}"
+              onfocus="graphFocusNode(${nodeId})"
               onblur="graphSaveNodeLabel(${nodeId}, this)"
               onkeydown="graphLabelKey(event)">${escHtml(n.label || n.id)}</span>
         <span class="graph-node-type">${escHtml(n.type || 'node')}</span>
@@ -278,10 +282,11 @@ function spaceGraphEdgeLabels({ x, y, nx, ny, labels }) {
 // ===== Layout =====
 
 function ensureNodePositions(nodes) {
-  const missing = nodes.filter((n) => n.x == null || n.y == null);
+  const hasPosition = n => Number.isFinite(n.x) && Number.isFinite(n.y);
+  const missing = nodes.filter(n => !hasPosition(n));
   if (missing.length === 0) return;
 
-  const positioned = nodes.filter((n) => n.x != null && n.y != null);
+  const positioned = nodes.filter(hasPosition);
   const cx = GRAPH_WORLD.width / 2;
   const cy = GRAPH_WORLD.height / 2;
   const radius = Math.min(360, 140 + missing.length * 18);
@@ -361,7 +366,20 @@ function findEmptyPosition(nodes) {
 
 // ===== Mutations =====
 
+function freezeGraph() {
+  graphState.frozen = true;
+  graphState.pendingLabelEdit = null;
+  if (graphState.draggingNodeId != null) graphOnMouseUp();
+  const content = document.getElementById('content');
+  if (content) content.inert = true;
+}
+
+function graphCanEdit() {
+  return !graphState.frozen && currentState.editable !== false;
+}
+
 function graphAddNode() {
+  if (!graphCanEdit()) return;
   const nodes = currentState.data.nodes;
   const id = freshNodeId(nodes);
   const { x, y } = findEmptyPosition(nodes);
@@ -384,47 +402,50 @@ function graphAddNode() {
 }
 
 function graphSaveNodeLabel(id, labelEl) {
+  if (!graphCanEdit()) return;
   const node = currentState.data.nodes.find((n) => n.id === id);
   if (!node) return;
   const trimmed = (labelEl.textContent || '').trim();
   node.label = trimmed || node.id;
-  // Keep the editor in sync without replacing nodes or moving focus.
+  // Keep the editor in sync without replacing nodes or edges. Replacing
+  // the SVG on blur can remove a click target between mousedown and click.
   if (labelEl.textContent !== node.label) labelEl.textContent = node.label;
   updateInfo();
-  // Re-render edges only — the label is already updated in place.
-  renderGraphEdges();
-}
-
-function graphNodeSelector(id) {
-  return `.graph-node[data-node-id="${cssId(id)}"][data-node-id-type="${typeof id}"]`;
 }
 
 function graphEditNodeLabel(id) {
+  if (!graphCanEdit()) return;
   graphState.pendingLabelEdit = null;
-  const el = document.querySelector(`${graphNodeSelector(id)} .graph-node-label`);
+  const index = currentState.data.nodes.findIndex(n => n.id === id);
+  if (index < 0) return;
+  const el = document.querySelector(`.graph-node[data-node-index="${index}"] .graph-node-label`);
   if (!el) return;
   el.focus();
   selectAll(el);
 }
 
 function graphDeleteNode(id) {
+  if (!graphCanEdit()) return;
   const data = currentState.data;
   const idx = data.nodes.findIndex((n) => n.id === id);
   if (idx === -1) return;
+  if (graphState.draggingNodeId === id) graphOnMouseUp();
   if (graphState.pendingLabelEdit === data.nodes[idx]) graphState.pendingLabelEdit = null;
   data.nodes.splice(idx, 1);
   data.edges = data.edges.filter((e) => e.from !== id && e.to !== id);
   if (graphState.selectedNodeId === id) {
     graphState.selectedNodeId = data.nodes[Math.min(idx, data.nodes.length - 1)]?.id ?? null;
   }
-  if (graphState.pendingEdgeStart === id) graphState.pendingEdgeStart = null;
-  if (graphState.drawingEdge && data.nodes.length < 2) graphCancelEdgeMode();
+  if (graphState.drawingEdge && (graphState.pendingEdgeStart === id || data.nodes.length < 2)) {
+    graphCancelEdgeMode();
+  }
   graphState.selectedEdge = null;
   renderGraphContent();
   updateInfo();
 }
 
 function graphDeleteEdge(idx) {
+  if (!graphCanEdit()) return;
   currentState.data.edges.splice(idx, 1);
   graphState.selectedEdge = null;
   renderGraphContent();
@@ -434,15 +455,26 @@ function graphDeleteEdge(idx) {
 // ===== Selection =====
 
 function graphFocusNode(id) {
+  if (graphState.frozen) return;
   graphState.pendingLabelEdit = null;
+  if (graphState.selectedNodeId === id) return;
   graphState.selectedNodeId = id;
-  graphState.selectedEdge = null;
-  renderGraphContent();
+  if (graphState.selectedEdge) {
+    graphState.selectedEdge = null;
+    renderGraphEdges();
+  }
+  // Keep the focused editor and the target of a double-click mounted.
+  const nodes = currentState.data.nodes;
+  document.querySelectorAll('.graph-node').forEach((el, index) => {
+    el.classList.toggle('selected', nodes[index].id === id);
+  });
 }
 
 function graphSelectEdge(idx) {
+  if (graphState.frozen) return;
   const e = currentState.data.edges[idx];
   if (!e) return;
+  if (graphState.drawingEdge) graphCancelEdgeMode();
   graphState.pendingLabelEdit = null;
   graphState.selectedEdge = { from: e.from, to: e.to, idx };
   graphState.selectedNodeId = null;
@@ -451,6 +483,7 @@ function graphSelectEdge(idx) {
 
 // Background click → deselect everything and cancel pending edge.
 function graphViewportClick(event) {
+  if (graphState.frozen) return;
   const { id } = event.target;
   if (id !== 'graph-world' && id !== 'graph-edges-svg' && id !== 'graph-nodes') return;
   graphState.pendingLabelEdit = null;
@@ -463,12 +496,15 @@ function graphViewportClick(event) {
 // ===== "+ Edge" mode =====
 
 function graphStartEdge() {
-  if (currentState.data.nodes.length < 2) {
+  if (!graphCanEdit() || currentState.data.nodes.length < 2) {
     return; // nothing meaningful to connect
   }
   graphState.pendingLabelEdit = null;
   graphState.drawingEdge = true;
-  graphState.pendingEdgeStart = null;
+  if (graphState.pendingEdgeStart != null) {
+    graphState.pendingEdgeStart = null;
+    renderGraphNodes();
+  }
   updateGraphModeHint();
   document.body.classList.add('graph-edge-mode');
   const btn = document.getElementById('graph-edge-btn');
@@ -487,19 +523,22 @@ function graphCancelEdgeMode() {
 // Called from node mousedown; if we're in edge-draw mode we hijack the click
 // instead of starting a drag. Returns true when consumed.
 function graphHandleEdgeModeClick(nodeId) {
-  if (!graphState.drawingEdge) return false;
+  if (!graphCanEdit() || !graphState.drawingEdge) return false;
+  const { nodes, edges } = currentState.data;
+  if (!nodes.some(n => n.id === nodeId)) return true;
   if (graphState.pendingEdgeStart == null) {
+    graphState.selectedNodeId = nodeId;
+    graphState.selectedEdge = null;
     graphState.pendingEdgeStart = nodeId;
     updateGraphModeHint();
     renderGraphContent();
     return true;
   }
-  // Second click — connect (unless same node).
-  if (graphState.pendingEdgeStart !== nodeId) {
-    currentState.data.edges.push({
-      from: graphState.pendingEdgeStart,
-      to: nodeId,
-    });
+  // Avoid adding the same unlabelled connection twice. Preserve parallel
+  // labelled edges and connections in the opposite direction.
+  const from = graphState.pendingEdgeStart;
+  if (from !== nodeId && !edges.some(e => e.from === from && e.to === nodeId && !e.label)) {
+    edges.push({ from, to: nodeId });
   }
   graphCancelEdgeMode();
   renderGraphContent();
@@ -522,13 +561,18 @@ function updateGraphModeHint() {
 // ===== Drag =====
 
 function graphNodeMouseDown(event, nodeId) {
-  if (event.button !== 0) return;
-
-  // Edit mode: clicking on the editable label should NOT trigger a drag.
-  if (event.target.classList.contains('graph-node-label') && event.target.isContentEditable) {
-    graphState.pendingLabelEdit = null;
+  if (graphState.frozen || event.button !== 0) return;
+  graphState.pendingLabelEdit = null;
+  if (!graphCanEdit()) {
+    graphFocusNode(nodeId);
     return;
   }
+
+  // Edge mode must also work over the editable part of the node.
+  if (!graphState.drawingEdge && event.target.isContentEditable) return;
+  // Replacing the node DOM on mousedown can drop the editor before blur.
+  const active = document.activeElement;
+  if (active?.classList?.contains('graph-node-label')) commitLabelEdit(active);
 
   // Edge-draw mode swallows the click.
   if (graphHandleEdgeModeClick(nodeId)) {
@@ -557,8 +601,9 @@ function graphNodeMouseDown(event, nodeId) {
 function graphOnMouseMove(event) {
   const id = graphState.draggingNodeId;
   if (id == null) return;
-  const node = currentState.data.nodes.find((n) => n.id === id);
-  if (!node) return;
+  const index = currentState.data.nodes.findIndex(n => n.id === id);
+  if (index < 0) return;
+  const node = currentState.data.nodes[index];
   const world = document.getElementById('graph-world');
   if (!world) return;
   const r = world.getBoundingClientRect();
@@ -574,7 +619,7 @@ function graphOnMouseMove(event) {
 
   // Hot path — avoid full re-render. Just move the dragged node DOM and
   // redraw edges (cheap because edges are SVG primitives).
-  const div = document.querySelector(graphNodeSelector(id));
+  const div = document.querySelector(`.graph-node[data-node-index="${index}"]`);
   if (div) {
     div.style.left = nx - halfW + 'px';
     div.style.top = ny - halfH + 'px';
@@ -601,17 +646,18 @@ function graphLabelKey(e) {
   if (e.key === 'Enter') {
     e.preventDefault();
     if (!e.metaKey && !e.ctrlKey) e.stopPropagation();
-    e.target.blur();
+    commitLabelEdit(e.target);
   } else if (e.key === 'Escape') {
     e.preventDefault();
     e.stopPropagation();
-    e.target.blur();
+    commitLabelEdit(e.target);
   }
 }
 
 // ===== Keyboard handler (dispatched from app.js) =====
 // Returns true if the key was consumed.
 function handleGraphKey(e) {
+  if (graphState.frozen || (currentState.editable === false && e.key !== 'Tab')) return false;
   // Esc cancels pending edge mode without deselecting everything.
   if (e.key === 'Escape' && graphState.drawingEdge) {
     e.preventDefault();
@@ -679,18 +725,6 @@ function freshNodeId(nodes) {
     if (!taken.has(candidate)) return candidate;
   }
   return 'node-' + Date.now();
-}
-
-// Safe-encode an id for embedding inside an HTML attribute value AND inside a
-// JS string literal in inline handlers. Node ids come from user JSON so they
-// can in theory contain quotes / backslashes.
-function jsId(id) {
-  return String(id).replace(/\\/g, '\\\\').replace(/'/g, "\\'").replace(/"/g, '\\"');
-}
-
-// Safe-encode an id for use inside a CSS attribute selector value.
-function cssId(id) {
-  return String(id).replace(/\\/g, '\\\\').replace(/"/g, '\\"');
 }
 
 // ===== Wire into app.js =====
