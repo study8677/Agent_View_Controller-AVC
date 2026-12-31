@@ -339,10 +339,30 @@ func TestDecideMalformedInput(t *testing.T) {
 			t.Errorf("%q: got %+v, %v", raw, d, err)
 		}
 	}
-	for _, raw := range []string{`null`, `{"view":null}`, `{"view":"  "}`} {
+	for _, raw := range []string{
+		`null`, `{"view":null}`, `{"view":"  "}`, `{"View":"plan"}`, `{"view":"plan","view":null}`,
+	} {
 		if _, err := decide([]byte(raw), 3000, false); !errors.Is(err, ErrMissingView) {
 			t.Errorf("%q: got %v", raw, err)
 		}
+	}
+}
+
+func TestDecideMatchesWebViewKeys(t *testing.T) {
+	// JSON.parse distinguishes case and uses the final value of a repeated key,
+	// including null. Metadata must not override the requested review.
+	raw := []byte(`{"view":"plan","VIEW":"graph","editable":true,"Editable":false,"token_count":3001,"TOKEN_COUNT":1}`)
+	d, err := decide(raw, 3000, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d.PassThrough || d.TokenCount != 3001 || d.Input.View != "plan" || !d.Input.Editable {
+		t.Fatalf("unexpected decision: %+v, input: %+v", d, d.Input)
+	}
+	raw = []byte(`{"view":"plan","token_count":1,"token_count":null}`)
+	d, err = decide(raw, 1, false)
+	if err != nil || d.PassThrough || d.TokenCount != estimateTokens(raw) {
+		t.Fatalf("expected estimate for final null count: %+v, %v", d, err)
 	}
 }
 
@@ -406,6 +426,8 @@ func TestCLIReview(t *testing.T) {
 		{"--threshold=4", "", errors.New("unavailable"), 1, ""},
 		{"--no-threshold", "broken", nil, 1, ""},
 		{"--no-threshold", `{"view":"graph"}`, nil, 1, ""},
+		{"--no-threshold", `{"view":"graph","View":"plan"}`, nil, 1, ""},
+		{"--no-threshold", `{"view":"plan","view":null}`, nil, 1, ""},
 	} {
 		var out, diagnostic bytes.Buffer
 		show := func(in *AVCInput, b []byte) (string, error) {
@@ -469,9 +491,19 @@ func TestWriteSkillReplacement(t *testing.T) {
 	if err := os.Chmod(file, 0o664); err != nil {
 		t.Fatal(err)
 	}
-	before, err := os.Stat(file)
+	// On Windows os.Stat may defer looking up the file ID until SameFile,
+	// by which time the path names the replacement. Capture it by handle.
+	original, err := os.Open(file)
 	if err != nil {
 		t.Fatal(err)
+	}
+	before, err := original.Stat()
+	closeErr := original.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if closeErr != nil {
+		t.Fatal(closeErr)
 	}
 	if err := writeSkill(dir, "new"); err != nil {
 		t.Fatal(err)

@@ -64,9 +64,26 @@ func parseInput(raw []byte) (*AVCInput, error) {
 	if !utf8.Valid(raw) {
 		return nil, fmt.Errorf("%w: expected UTF-8", ErrInvalidJSON)
 	}
-	var in AVCInput
-	if err := json.Unmarshal(raw, &in); err != nil {
+	// Match JSON.parse in the WebView. Decoding straight into a Go struct
+	// also matches keys case-insensitively and retains earlier scalar values
+	// when a repeated key ends in null.
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &fields); err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrInvalidJSON, err)
+	}
+	in := AVCInput{Data: fields["data"]}
+	for _, field := range []struct {
+		key string
+		dst any
+	}{
+		{"view", &in.View}, {"title", &in.Title}, {"lang", &in.Lang},
+		{"editable", &in.Editable}, {"actions", &in.Actions}, {"token_count", &in.TokenCount},
+	} {
+		if value, ok := fields[field.key]; ok {
+			if err := json.Unmarshal(value, field.dst); err != nil {
+				return nil, fmt.Errorf("%w: %s: %v", ErrInvalidJSON, field.key, err)
+			}
+		}
 	}
 	if strings.TrimSpace(in.View) == "" {
 		return nil, ErrMissingView
